@@ -173,7 +173,13 @@ pub fn describe_kit(d: &mut Value, k: &Value) -> Vec<String> {
         .collect();
     if c.is_object() || !regions.is_empty() {
         let lever = if c.is_object() {
-            json!({"x0": c["x"][0], "x1": c["x"][1], "touch": c["touch"], "home": c["home"], "end": c["end"]})
+            let mut l = json!({"x0": c["x"][0], "x1": c["x"][1], "touch": c["touch"], "home": c["home"], "end": c["end"]});
+            // (struck along another way than the K1 kit's +Y: x0 and x1 are its window across that axis)
+            let along = format!("{}{}", c["dir"].as_str().unwrap_or("+"), c["axis"].as_str().unwrap_or("y"));
+            if along != "+y" {
+                l["along"] = json!(along);
+            }
+            l
         } else {
             // (no lever: none the head can strike)
             json!({"x0": 0, "x1": 0, "touch": 1e9, "home": 1e9, "end": 0})

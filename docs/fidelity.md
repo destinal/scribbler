@@ -599,6 +599,35 @@ to a real one.
 - **The places** of the cameras are measured where a picture of the real printer was found
   (the Creator 5); the others are guesses, said in `scribbler attach ID`.
 
+### OpenAMS: a Cortex Bridge and its AMS units
+
+The bridge is OpenAMS's lab firmware as its own software sees it (runtime mux v4, one Klipper MCU
+per AMS speaking contract C1); the AMS units are models, not Bambu's firmware. The dictionaries are
+our own, built from C1. What the model does and what was chosen:
+- **The path (chosen lengths):** 1000 mm of tube from each AMS to a splitter, 150 mm on to Bambu's
+  buffer, 450 mm from it to the head; 25 mm on to the gears, a cutter blade 10 mm above them, 65 mm
+  from the gears to the nozzle. The buffer's slider has 20 mm of travel and rests at its middle; its
+  reading goes to the bridge, which relays it to every AMS (OpenAMS's `[fps] source_oams:`). OpenAMS's
+  own calibration measures this path as 1633 mm (1862 clicks). One filament at a time past the
+  splitter: another AMS's stops there, and its load ends stalled.
+- **Speeds (chosen):** 250 mm/s at full speed, 30 mm/s once the buffer starts to compress, 250 mm/s
+  back; a load stands with the buffer 90 % compressed until the host confirms the arrival. The
+  follower keeps the buffer at its middle. Stalls are seen after 2 s; a load that stands 10 s
+  without the arrival ends with ARRIVAL_ACK_TIMEOUT.
+- **Spools:** 330 m each (a 1 kg spool of 1.75 mm PLA); what leaves the AMS comes off it, and a
+  spool that runs out releases its end, which the extruder draws through the tube. Once that end is
+  past the AMS's hub, the AMS can load another bay behind it.
+- **A cable pulled, the 24 V off:** the AMS is reported unreachable (`ams_link_status`), its
+  operation in flight fails and nothing moves; its Klipper session goes on, since the virtual MCU
+  is the bridge's.
+- **The air and the dryers (first-order models, chosen constants):** 70 C above the room at full
+  power, five minutes to most of it; the vents open near the target and close for the sealed
+  cooldown; the air dries towards 2 g/m3 while the vents are open and the room's moisture comes back
+  over hours. Faults are the person's (`amsN_heater=overheat`, `amsN_fan=stalled`); a door open
+  withholds the heat. A dry outlives a Klipper restart and a restart of the printer.
+- **Kept over a restart:** where each filament is (also a run-out end in the tube), what is left on
+  each spool, the buffer, the air and a dry in progress (the machine's `openams-state.txt`).
+
 ### The filament path from an attached box
 
 `scribbler attach ID cfs feeds=t0 [tube=MM]` routes an attached CFS's outlet to one of the
@@ -623,9 +652,11 @@ What was chosen or left out:
   blocks it 10 mm past the head's sensor, before the gears, so the box's buffer fills against it).
 - **Tip forming is not modelled:** a filament end has no shape, so there is no stringing and no
   tip that fails to form. On unload, the retract simply takes the filament out of the gears.
-- **No cutter on this path:** a fed head's cuts stay 0. A head without a filament switch has
-  nothing that trips on the printer's side. Only the box senses where its filament is (its
-  buffer fills against gears that do not turn).
+- **A cutter on this path, where the head has one:** a struck cutter lever on the head (the hardware
+  file's `filament/struck-lever`, struck along any axis) cuts the fed filament each time the head
+  pushes it home: the front piece stays in the hot end. Head 0 only (a printer without a nozzle
+  changer). A head without a filament switch has nothing that trips on the printer's side. Only the
+  box senses where its filament is (its buffer fills against gears that do not turn).
 - **A head's sensor follows its box:** once a box is routed to a head, that head's filament
   sensor shows only the box's filament. Filament already in the head (put in by hand, or saved in
   a snapshot) counts as removed. A person would unload the head before connecting the tube.

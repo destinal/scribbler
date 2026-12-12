@@ -64,6 +64,7 @@ static void t_run(int64_t now)
             cb_node_run(&M.node[at], first);
         }
     }
+    cb_world(&M, now);
     cb_tick(&M, now);
 }
 
@@ -358,6 +359,15 @@ static int64_t t_configure(int64_t now)
     return now + 3000;
 }
 
+static int64_t t_configure_unit(int64_t now, int u, const char *model)
+{
+    t_klipper(now, u, t_id(model, "allocate_oids count=%c"), 1, (int64_t[]){ 0 });
+    t_klipper(now + 1000, u, t_id(model, "config_oams_ptfe length=%u"), 1, (int64_t[]){ 1940 });
+    t_klipper(now + 2000, u, t_id(model, "finalize_config crc=%u"), 1, (int64_t[]){ 1234 });
+    t_drain(u, -1, NULL, 0, NULL, NULL);
+    return now + 3000;
+}
+
 static void test_session(void)
 {
     int stats = t_id("ams2", "oams_cmd_stats fps_value=%u hub_hes_value_0=%c hub_hes_value_1=%c hub_hes_value_2=%c hub_hes_value_3=%c "
@@ -409,8 +419,8 @@ static void test_session(void)
     t_run(now + 6000000000LL);
     CHECK(t_drain(0, status2, v, 4, NULL, NULL) == 1 && v[0] == OAMS_ST_UNLOADING && v[1] == OAMS_OK && v[3] == 10);
     CHECK(KS_OAMS(M.node[0].k)->loaded == -1);
-    /* a load the host never confirms ends with the bridge's overrun (ptfe 1940 clicks + 200 mm): TIMEOUT, FEED_OVERRUN, once rewound */
-    t_klipper(now + 6000000000LL, 0, t_id("ams2", "oams_cmd_load_spool2 spool=%c gen=%c"), 2, (int64_t[]){ 0, 11 });
+    /* a load whose path is longer than the host's PTFE length (500 clicks + 200 mm): the bridge's overrun - TIMEOUT, FEED_OVERRUN, once rewound */
+    t_klipper(now + 6000000000LL, 0, t_id("ams2", "oams_cmd_load_spool3 spool=%c gen=%c clicks=%u"), 3, (int64_t[]){ 0, 11, 500 });
     {
         int64_t t, found = 0;
 
@@ -419,7 +429,7 @@ static void test_session(void)
             t_klipper(t, 0, t_id("ams2", "get_clock"), 0, NULL);     /* (Klipper's clock sync keeps the watchdog fed) */
             found = t_drain(0, status2, v, 4, NULL, NULL);
             if (found) {
-                CHECK(t > now + 6000000000LL + 14000000000LL && t < now + 6000000000LL + 17000000000LL);
+                CHECK(t > now + 6000000000LL + 4000000000LL && t < now + 6000000000LL + 7000000000LL);
             }
         }
         CHECK(found == 1 && v[0] == OAMS_ST_LOADING && v[1] == OAMS_TIMEOUT && v[2] == OAMS_R_FEED_OVERRUN && v[3] == 11);
@@ -501,25 +511,33 @@ static void test_reattach(void)
 
 static void test_chain(void)
 {
+    int link = t_id("ams2", "ams_link_status reachable=%c");
+    int64_t v[2], now;
     char why[160];
 
     t_new(3);
     cb_dtr(&M, true, 1000);
     t_drain(0, -1, NULL, 0, NULL, NULL);
     CHECK(T_roster[4] == 3);
-    /* the second AMS's cable: it and the third leave the roster */
+    T_credits[0] = T_credits[1] = T_credits[2] = 4;
+    now = t_configure_unit(10000, 0, "ams2");
+    now = t_configure_unit(now, 1, "ams_ht");
+    /* the second AMS's cable: it and the third are unreachable (their sessions go on: the virtual MCUs are the bridge's) */
+    T_rosters = 0;
     CHECK(cb_control(&M, "ams2=off", why, sizeof(why)));
-    t_drain(0, -1, NULL, 0, NULL, NULL);
-    CHECK(T_roster[4] == 1 && !memcmp(T_roster + 5, T_UID[0], 6));
+    CHECK(t_drain(1, t_id("ams_ht", "ams_link_status reachable=%c"), v, 1, NULL, NULL) == 1 && v[0] == 0);
+    CHECK(T_rosters == 0 && KS_OAMS(M.node[0].k)->reachable && !KS_OAMS(M.node[2].k)->reachable);
+    /* a load there is refused at once */
+    t_klipper(now, 1, t_id("ams_ht", "oams_cmd_load_spool2 spool=%c gen=%c"), 2, (int64_t[]){ 0, 3 });
+    CHECK(t_drain(1, t_id("ams_ht", "oams_action_status2 action=%c code=%c value=%u gen=%c"), v, 2, NULL, NULL) == 1 && v[1] == OAMS_ERR);
     CHECK(cb_control(&M, "ams2=on", why, sizeof(why)));
-    t_drain(0, -1, NULL, 0, NULL, NULL);
-    CHECK(T_roster[4] == 3);
-    /* the 24 V: none */
+    CHECK(t_drain(1, t_id("ams_ht", "ams_link_status reachable=%c"), v, 1, NULL, NULL) == 1 && v[0] == 1);
+    /* the 24 V: none reachable */
     CHECK(cb_control(&M, "bridge=off", why, sizeof(why)));
-    t_drain(0, -1, NULL, 0, NULL, NULL);
-    CHECK(T_roster[4] == 0);
+    CHECK(t_drain(0, link, v, 1, NULL, NULL) == 1 && v[0] == 0);
+    CHECK(!KS_OAMS(M.node[1].k)->reachable);
     CHECK(cb_control(&M, "bridge=on", why, sizeof(why)));
-    t_drain(0, -1, NULL, 0, NULL, NULL);
+    CHECK(t_drain(0, link, v, 1, NULL, NULL) == 1 && v[0] == 1);
     CHECK(T_roster[4] == 3);
     CHECK(!cb_control(&M, "ams2b=pla", why, sizeof(why)));      /* an AMS HT has one bay */
     CHECK(cb_control(&M, "ams2a=tpu/EEEEEE/60", why, sizeof(why)));
@@ -580,6 +598,297 @@ static void test_tags(void)
     CHECK(KS_OAMS(M.node[0].k)->bay[3].state == OAMS_T_DECODED && !strcmp(KS_OAMS(M.node[0].k)->bay[3].setting.code, "GFA00"));
 }
 
+
+/* ---- the filament path: calibration, loads, the follower, the cutter, the splitter, run-out, the store ---- */
+
+static CfsLink T_link;
+
+
+/*
+ * The host's side of an operation on unit `u`, as OpenAMS does it: the command, then every 50 ms the clock
+ * (Klipper's sync keeps the watchdog fed) and the buffer's reading - at or above 0.65 for 0.3 s after it was
+ * seen below, the arrival, once - until the terminal status.  `e_mm_s`: the extruder meanwhile.  Its code;
+ * `value` the status's value; `*at` the time it came.
+ */
+static int t_op(int64_t *at, int u, const char *model, const char *cmd, int n, const int64_t *args, int gen, bool confirm,
+                double e_mm_s, int64_t *value)
+{
+    int status2 = t_id(model, "oams_action_status2 action=%c code=%c value=%u gen=%c");
+    int64_t t = *at, above = 0, v[4] = { 0 };
+    bool armed = false, sent = false;
+    int found = 0;
+
+    t_klipper(t, u, t_id(model, cmd), n, args);
+    for (t += 50000000LL; t < *at + 60000000000LL && !found; t += 50000000LL) {
+        float fps;
+
+        T_link.e_mm += e_mm_s * 0.05;
+        T_link.machine_seq++;
+        t_run(t);
+        t_klipper(t, u, t_id(model, "get_clock"), 0, NULL);
+        if (M.n > 1) {
+            t_klipper(t, !u, t_id(u ? "ams2" : "ams_ht", "get_clock"), 0, NULL);     /* (the other unit's session too) */
+        }
+        found = t_drain(u, status2, v, 4, NULL, NULL);
+        fps = cb_fps(&M);
+        armed |= fps < 0.65f;
+        above = armed && fps >= 0.65f ? (above ? above : t) : 0;
+        if (confirm && !sent && above && t - above >= 300000000LL) {
+            t_klipper(t, u, t_id(model, "oams_cmd_load_arrived gen=%c"), 1, (int64_t[]){ gen });
+            sent = true;
+            found = t_drain(u, status2, v, 4, NULL, NULL);
+        }
+    }
+    *at = t;
+    CHECK(found == 1 && v[3] == gen);
+    *value = v[2];
+    return found ? (int)v[1] : -1;
+}
+
+/* the extruder runs `mm` at `mm_s` (the host keeps the units' sessions) */
+static void t_extrude(int64_t *at, double mm, double mm_s)
+{
+    int64_t t, until = *at + (int64_t)(mm / mm_s * 1e9);
+
+    for (t = *at + 50000000LL; t <= until; t += 50000000LL) {
+        T_link.e_mm += mm_s * 0.05;
+        T_link.machine_seq++;
+        t_run(t);
+        t_klipper(t, 0, t_id("ams2", "get_clock"), 0, NULL);
+        t_klipper(t, 1, t_id("ams_ht", "get_clock"), 0, NULL);
+        t_drain(0, -1, NULL, 0, NULL, NULL);
+    }
+    *at = t;
+}
+
+static void test_path(void)
+{
+    const char *load3 = "oams_cmd_load_spool3 spool=%c gen=%c clicks=%u", *unload2 = "oams_cmd_unload_spool2 gen=%c";
+    KsOams *a1, *a2;
+    int64_t now, value, cal;
+    char why[160], saved[4096];
+
+    t_new(2);
+    memset(&T_link, 0, sizeof(T_link));
+    T_link.machine_seq = 1;
+    M.link = &T_link;
+    a1 = KS_OAMS(M.node[0].k);
+    a2 = KS_OAMS(M.node[1].k);
+    cb_dtr(&M, true, 1000);
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    T_credits[0] = T_credits[1] = 4;
+    CHECK(cb_control(&M, "ams1a=pla/E53935/100/bambu:GFA00", why, sizeof(why)));
+    CHECK(cb_control(&M, "ams1b=pla/000000/100/bambu:GFA00", why, sizeof(why)));
+    CHECK(cb_control(&M, "ams2a=petg/00AE42/100", why, sizeof(why)));
+    now = t_configure_unit(10000, 0, "ams2");
+    now = t_configure_unit(now, 1, "ams_ht");
+    t_run(now + 2500000000LL);
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    now += 2500000000LL;
+    CHECK(fabs(cb_fps(&M) - 0.5) < 0.01);
+    /* calibration: to the arrival (the tube 1600 mm, 25 more to the gears, the buffer pressed), then rewound to the bay */
+    CHECK(t_op(&now, 0, "ams2", "oams_cmd_calibrate_ptfe_length3 spool=%c gen=%c max_clicks=%u", 3, (int64_t[]){ 0, 1, 4560 }, 1, true, 0, &cal)
+          == OAMS_OK);
+    CHECK(cal > 1625 * OAMS_CLICKS_PER_MM && cal < 1645 * OAMS_CLICKS_PER_MM);
+    CHECK(a1->fil.out == -1 && a1->loaded == -1 && fabs(cb_fps(&M) - 0.5) < 0.01);
+    CHECK(fabs(a1->odo) < 1);
+    /* a load with that length: arrival, the follower; the filament at the head's entry */
+    CHECK(t_op(&now, 0, "ams2", load3, 3, (int64_t[]){ 0, 2, cal }, 2, true, 0, &value) == OAMS_OK);
+    CHECK(llabs(value - cal) < 5 && a1->loaded == 0 && a1->follower);
+    CHECK(T_link.at_toolhead == 1 && fp_in_gears(&M.fp, &a1->fil));
+    /* printing: the extruder draws 200 mm at 8 mm/s; the follower keeps the buffer near its middle */
+    {
+        double left = a1->bay[0].left_mm, lo = 1, hi = 0;
+        int i;
+
+        for (i = 0; i < 25; i++) {
+            t_extrude(&now, 8, 8);
+            lo = cb_fps(&M) < lo ? cb_fps(&M) : lo;
+            hi = cb_fps(&M) > hi ? cb_fps(&M) : hi;
+        }
+        CHECK(lo > 0.3 && hi < 0.7);
+        CHECK(fabs(left - a1->bay[0].left_mm - 200) < 15);
+    }
+    /* an unload without a cut: the standing gears hold it (RETRACT_TIMEOUT) */
+    CHECK(t_op(&now, 0, "ams2", unload2, 1, (int64_t[]){ 3 }, 3, false, 0, &value) == OAMS_TIMEOUT && value == OAMS_R_RETRACT_TIMEOUT);
+    CHECK(a1->fil.out == 0 && a1->loaded == 0);
+    /* the cutter cuts above the gears; the unload pulls it back to the bay */
+    T_link.cuts++;
+    T_link.machine_seq++;
+    t_run(now + 50000000LL);
+    CHECK(M.cut == 1 && fabs(a1->fil.tip - (1600 + CB_CUTTER)) < 1);
+    CHECK(t_op(&now, 0, "ams2", unload2, 1, (int64_t[]){ 4 }, 4, false, 0, &value) == OAMS_OK);
+    CHECK(a1->fil.out == -1 && a1->loaded == -1 && T_link.at_toolhead == 0);
+    /* T0 -> T1: bay b of ams1, then the AMS HT's filament stops at the splitter while ams1's is past it */
+    CHECK(t_op(&now, 0, "ams2", load3, 3, (int64_t[]){ 1, 5, cal }, 5, true, 0, &value) == OAMS_OK);
+    CHECK(T_link.at_toolhead == 2);
+    CHECK(t_op(&now, 1, "ams_ht", load3, 3, (int64_t[]){ 0, 6, cal }, 6, true, 0, &value) == OAMS_TIMEOUT && value == OAMS_R_FEED_STALLED);
+    CHECK(a2->fil.out == -1 && a2->loaded == -1);
+    T_link.cuts++;
+    CHECK(t_op(&now, 0, "ams2", unload2, 1, (int64_t[]){ 7 }, 7, false, 0, &value) == OAMS_OK);
+    CHECK(t_op(&now, 1, "ams_ht", load3, 3, (int64_t[]){ 0, 8, cal }, 8, true, 0, &value) == OAMS_OK);
+    CHECK(T_link.at_toolhead == 5 && a2->loaded == 0 && M.cut == 2);
+    /* the store: as it was left, after a restart */
+    CHECK(cb_save(&M, saved, sizeof(saved)));
+    CHECK(strstr(saved, "fil 3f09d2c41702 a 16") && strstr(saved, "left 3f09d2c41702 a ") && strstr(saved, "air 3f09d2c41702 22.0 40.0"));
+    {
+        char *line, *rest, copy[4096];
+
+        t_new(2);
+        M.link = &T_link;
+        a1 = KS_OAMS(M.node[0].k);
+        a2 = KS_OAMS(M.node[1].k);
+        CHECK(cb_control(&M, "ams1a=pla/E53935/100/bambu:GFA00", why, sizeof(why)));
+        CHECK(cb_control(&M, "ams2a=petg/00AE42/100", why, sizeof(why)));
+        snprintf(copy, sizeof(copy), "%s", saved);
+        for (line = strtok_r(copy, "\n", &rest); line; line = strtok_r(NULL, "\n", &rest)) {
+            CHECK(cb_restore(&M, line));
+        }
+        CHECK(a2->fil.out == 0 && a2->loaded == 0 && fp_at_head(&M.fp, &a2->fil) && a1->fil.out == -1);
+        CHECK(a2->bay[0].left_mm < a2->bay[0].total_mm);
+        cb_dtr(&M, true, now);
+        t_drain(0, -1, NULL, 0, NULL, NULL);
+        T_credits[0] = T_credits[1] = 4;
+        T_seq[0] = T_seq[1] = 0;
+        now = t_configure_unit(now + 1000, 0, "ams2");
+        now = t_configure_unit(now, 1, "ams_ht");
+        T_link.machine_seq++;
+        t_run(now + 2500000000LL);
+        t_drain(0, -1, NULL, 0, NULL, NULL);
+        now += 2500000000LL;
+        CHECK(T_link.at_toolhead == 5);
+    }
+    /* run-out while printing: the spool's end leaves the bay; the tail is pulled through the tube by the extruder and,
+       once past the hub, is a piece of its own; the AMS HT can be loaded again behind it */
+    a2->follower = true;
+    a2->bay[0].left_mm = 40;
+    t_extrude(&now, 60, 20);
+    CHECK(!a2->bay[0].present && a2->bay[0].percent == 0);
+    CHECK(a2->fil.ended || M.fp.loose[0].out == 0);
+    t_extrude(&now, 250, 50);
+    CHECK(a2->fil.out == -1 && M.fp.loose[0].out == 0 && T_link.at_toolhead == 5);
+    t_extrude(&now, 1700, 100);
+    CHECK(M.fp.loose[0].out == -1 && T_link.at_toolhead == 0);
+    CHECK(cb_control(&M, "ams2a=petg/00AE42/100", why, sizeof(why)));
+    t_run(now + 2500000000LL);
+    now += 2500000000LL;
+    t_drain(1, -1, NULL, 0, NULL, NULL);
+    t_klipper(now, 1, t_id("ams_ht", "get_clock"), 0, NULL);
+    a2->loaded = -1;
+    CHECK(t_op(&now, 1, "ams_ht", load3, 3, (int64_t[]){ 0, 9, cal }, 9, true, 0, &value) == OAMS_OK);
+    /* a jam: nothing moves, FEED_STALLED; "ok" frees it */
+    T_link.cuts++;
+    CHECK(t_op(&now, 1, "ams_ht", unload2, 1, (int64_t[]){ 10 }, 10, false, 0, &value) == OAMS_OK);
+    CHECK(cb_control(&M, "ams1a=jam", why, sizeof(why)));
+    CHECK(t_op(&now, 0, "ams2", load3, 3, (int64_t[]){ 0, 11, cal }, 11, true, 0, &value) == OAMS_TIMEOUT && value == OAMS_R_FEED_STALLED);
+    CHECK(cb_control(&M, "ams1a=ok", why, sizeof(why)));
+    CHECK(t_op(&now, 0, "ams2", load3, 3, (int64_t[]){ 0, 12, cal }, 12, true, 0, &value) == OAMS_OK);
+    M.link = NULL;
+}
+
+/* ---- the air and the dryers ---- */
+
+static void test_dryer(void)
+{
+    int result = t_id("ams_ht", "ams_ht_dryer_result result=%c"), dryer = t_id("ams_ht", "ams_ht_get_dryer_status");
+    int status = t_id("ams_ht", "ams_ht_dryer_status state=%c fault=%c target_centic=%hu heater_centic=%hi chamber_centic=%hi "
+                                "humidity_mgm3=%u remaining_s=%u heater_permille=%hu fan_permille=%hu fan_rpm=%u fan_pwm_permille=%hu "
+                                "vent_position=%c purging=%c door_closed=%c");
+    int env = t_id("ams_ht", "ams_environment rh_centipercent=%hu temperature_centic=%hi valid=%c");
+    int64_t v[14], now, t;
+    KsOams *ht, *pro;
+    char why[160], saved[4096];
+    bool opened = false;
+
+    t_new(2);
+    ht = KS_OAMS(M.node[1].k);
+    pro = KS_OAMS(M.node[0].k);
+    cb_dtr(&M, true, 1000);
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    T_credits[0] = T_credits[1] = 4;
+    CHECK(cb_control(&M, "ams2_rh=60", why, sizeof(why)) && cb_control(&M, "ams2_temp=25", why, sizeof(why)));
+    CHECK(!cb_control(&M, "ams2_rh=160", why, sizeof(why)) && !cb_control(&M, "ams2_smell=bad", why, sizeof(why)));
+    now = t_configure_unit(10000, 0, "ams2");
+    now = t_configure_unit(now, 1, "ams_ht");
+    /* the inside follows the room */
+    for (t = now; t < now + 3600000000000LL; t += 1000000000LL) {
+        t_run(t);
+        if ((t - now) % 4000000000LL == 0) {
+            t_klipper(t, 0, t_id("ams2", "get_clock"), 0, NULL);
+            t_klipper(t, 1, t_id("ams_ht", "get_clock"), 0, NULL);
+            t_drain(0, -1, NULL, 0, NULL, NULL);
+        }
+    }
+    now = t;
+    t_klipper(now, 1, t_id("ams_ht", "ams_get_environment"), 0, NULL);
+    CHECK(t_drain(1, env, v, 3, NULL, NULL) == 1 && llabs(v[0] - 6000) < 200 && llabs(v[1] - 2500) < 50 && v[2] == 1);
+    /* dry at 65 C for 1 h: preheat, then the timed dry with the vents open near the target; the humidity falls */
+    t_klipper(now, 1, t_id("ams_ht", "ams_ht_dryer_start target_centic=%hu duration_s=%u hold_after=%c"), 3, (int64_t[]){ 6500, 3600, 0 });
+    CHECK(t_drain(1, result, v, 1, NULL, NULL) == 1 && v[0] == OAMS_REQ_OK);
+    t_klipper(now, 1, t_id("ams_ht", "ams_ht_dryer_start target_centic=%hu duration_s=%u hold_after=%c"), 3, (int64_t[]){ 6500, 3600, 0 });
+    CHECK(t_drain(1, result, v, 1, NULL, NULL) == 1 && v[0] == OAMS_REQ_BUSY);
+    for (t = now + 1000000000LL; t < now + 5400000000000LL; t += 1000000000LL) {
+        t_run(t);
+        if ((t - now) % 4000000000LL == 0) {
+            t_klipper(t, 0, t_id("ams2", "get_clock"), 0, NULL);
+            t_klipper(t, 1, t_id("ams_ht", "get_clock"), 0, NULL);
+            t_drain(0, -1, NULL, 0, NULL, NULL);
+            t_drain(1, -1, NULL, 0, NULL, NULL);
+        }
+        opened |= ht->vent == 2;
+        if (t == now + 600000000000LL) {
+            CHECK(ht->dryer_state == OAMS_D_TIMED && fabs(ht->chamber_c - 65) < 3);
+            t_klipper(t, 1, dryer, 0, NULL);
+            CHECK(t_drain(1, status, v, 14, NULL, NULL) == 1 && v[0] == OAMS_D_TIMED && v[2] == 6500 && v[9] == 2400 && v[11] == 2 &&
+                  v[13] == 1 && v[5] < 10000);
+        }
+    }
+    now = t;
+    CHECK(opened && ht->dryer_state == OAMS_D_OFF && ht->vent == 1 && ht->ah < 4 && ht->dried);
+    /* a restart of the printer mid-dry: the cycle goes on */
+    t_klipper(now, 1, t_id("ams_ht", "ams_ht_dryer_start2 target_centic=%hu duration_s=%u hold_after=%c rotate=%c"), 4,
+              (int64_t[]){ 6000, 7200, 1, 0 });
+    CHECK(t_drain(1, result, v, 1, NULL, NULL) == 1 && v[0] == OAMS_REQ_OK);
+    CHECK(cb_save(&M, saved, sizeof(saved)) && strstr(saved, "dry 3f09d2c41702 1 6000 7200 1 0"));
+    {
+        char *line, *rest, copy[4096];
+
+        t_new(2);
+        snprintf(copy, sizeof(copy), "%s", saved);
+        for (line = strtok_r(copy, "\n", &rest); line; line = strtok_r(NULL, "\n", &rest)) {
+            CHECK(cb_restore(&M, line));
+        }
+        ht = KS_OAMS(M.node[1].k);
+        pro = KS_OAMS(M.node[0].k);
+        CHECK(ht->dryer_state == OAMS_D_PREHEAT && ht->dryer_target == 6000 && ht->dryer_hold && ht->room_rh == 60);
+    }
+    /* the AMS 2 Pro does not dry with filament out; a fan that stands is a fault, cleared once it turns */
+    cb_dtr(&M, true, now);
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    T_credits[0] = T_credits[1] = 4;
+    T_seq[0] = T_seq[1] = 0;
+    now = t_configure_unit(now + 1000, 0, "ams2");
+    now = t_configure_unit(now, 1, "ams_ht");
+    pro->loaded = 0;
+    t_klipper(now, 0, t_id("ams2", "ams_ht_dryer_start target_centic=%hu duration_s=%u hold_after=%c"), 3, (int64_t[]){ 5000, 3600, 0 });
+    CHECK(t_drain(0, t_id("ams2", "ams_ht_dryer_result result=%c"), v, 1, NULL, NULL) == 1 && v[0] == OAMS_REQ_BUSY);
+    pro->loaded = -1;
+    CHECK(cb_control(&M, "ams1_fan=stalled", why, sizeof(why)));
+    t_klipper(now, 0, t_id("ams2", "ams_ht_dryer_start target_centic=%hu duration_s=%u hold_after=%c"), 3, (int64_t[]){ 5000, 3600, 0 });
+    CHECK(t_drain(0, t_id("ams2", "ams_ht_dryer_result result=%c"), v, 1, NULL, NULL) == 1 && v[0] == OAMS_REQ_OK);
+    t_run(now + 1500000000LL);
+    t_klipper(now + 1500000000LL, 0, t_id("ams2", "get_clock"), 0, NULL);
+    CHECK(pro->dryer_state == OAMS_D_FAULT && pro->dryer_fault == OAMS_F_FAN_STALLED);
+    t_klipper(now + 1500000000LL, 0, t_id("ams2", "ams_ht_clear_fault"), 0, NULL);
+    CHECK(pro->dryer_fault == OAMS_F_FAN_STALLED);
+    CHECK(cb_control(&M, "ams1_fan=ok", why, sizeof(why)));
+    t_klipper(now + 1600000000LL, 0, t_id("ams2", "ams_ht_clear_fault"), 0, NULL);
+    CHECK(pro->dryer_fault == 0 && pro->dryer_state == OAMS_D_OFF);
+    /* the buffer stuck: its reading stays where it was */
+    CHECK(cb_control(&M, "buffer=stuck", why, sizeof(why)) && pro->buffer_stuck);
+    CHECK(cb_control(&M, "buffer=ok", why, sizeof(why)) && !pro->buffer_stuck);
+}
+
 int main(void)
 {
     test_roster();
@@ -589,6 +898,8 @@ int main(void)
     test_reattach();
     test_chain();
     test_tags();
+    test_path();
+    test_dryer();
     printf("cortex bridge: %d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;
 }

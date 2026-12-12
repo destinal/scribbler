@@ -1123,12 +1123,18 @@ pub fn fit(m: &Machine, desc: &mut Value, run: &Path) {
     for h in 0..4 {
         let _ = std::fs::remove_file(run.join(format!("world.feed{h}")));
     }
-    if desc["box"].is_object() || own_boxes(m) > 0 || !stored(m, "units").iter().any(is_box) {
+    // (OpenAMS's Cortex Bridge feeds head 0 through its AMS units' tubes: openams.rs)
+    let bridge = crate::openams::stored(m).is_some();
+    if desc["box"].is_object() || own_boxes(m) > 0 || !(bridge || stored(m, "units").iter().any(is_box)) {
         return;
     }
     let hs = heads_of(desc);
+    let mut fed = fed_heads(m);
+    if bridge && !fed.contains(&0) {
+        fed.insert(0, 0);
+    }
     desc["feed"] = json!({"switches": hs.iter().map(|s| s.map(|b| b as i64).unwrap_or(-1)).collect::<Vec<_>>(),
-                          "heads": fed_heads(m).into_iter().filter(|h| *h < hs.len()).collect::<Vec<_>>()});
+                          "heads": fed.into_iter().filter(|h| *h < hs.len()).collect::<Vec<_>>()});
     crate::buffers::fit(m, desc);
 }
 

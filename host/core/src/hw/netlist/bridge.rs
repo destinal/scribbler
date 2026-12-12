@@ -398,7 +398,7 @@ const READ: &[(&str, &[&str])] = &[
     ("buzzer", &["pwm"]),
     ("fan", &["ppr", "paired"]),
     // the K1 CFS kit's, lowered after the rest (`super::kit`)
-    ("struck-lever", &["x", "touch", "home", "end"]),
+    ("struck-lever", &["struck_along", "x", "y", "touch", "home", "end"]),
     ("region", &["name", "x", "y_from", "min_z", "enter"]),
     ("usb-adapter", &["chip", "baud"]),
     // a camera: the run reads them (`crate::webcam::fitted`)

@@ -38,6 +38,9 @@
 #include <math.h>
 #include <zlib.h>
 #include "klipper_sim.c.inc"
+#include "creality_cfs.h"
+#define qatomic_read(p)     (*(p))
+#define qatomic_set(p, v)   (*(p) = (v))
 #endif
 
 #ifndef G_GNUC_PRINTF
@@ -53,6 +56,18 @@
 #define CB_ROSTER_NS    1000000000LL    /* the roster again, until the host speaks */
 #define CB_RESTART_NS   300000000LL     /* a unit that resets is offline this long (chosen) */
 #define CB_IN_MAX       4096
+/* the filament path (filament_path.c.inc), all chosen: */
+#define CB_AMS_TUBE     1000.0          /* mm of tube from an AMS to the splitter */
+#define CB_SPLIT_TUBE   150.0           /* ... from the splitter to Bambu's buffer */
+#define CB_BUF_TUBE     450.0           /* ... from the buffer to the head */
+#define CB_BUF_TRAVEL   20.0            /* the buffer's travel, mm (0.5 of it: at rest) */
+#define CB_GEARS        25.0            /* mm from the head's entry to the extruder's gears (as the CFS's) */
+#define CB_CUTTER       15.0            /* ... to the cutter's blade: 10 mm above the gears */
+#define CB_NOZZLE       90.0            /* ... to the nozzle (the CFS's 25 + 65) */
+#define CB_INLET        200.0           /* mm from a bay's inlet to the AMS's hub (as the CFS's) */
+#define CB_SLICE        0.002           /* s: the motion is reckoned in steps no longer than this */
+#define CB_WORLD_NS     10000000LL      /* while a motor turns: the motion looked at this often */
+#define CB_LOOK_NS      50000000LL      /* while filament is out to the head: ... this often (the extruder may move it) */
 
 enum { CB_ROSTER = 1, CB_HOST_DATA = 2, CB_NODE_DATA = 3, CB_LAST_TYPE = 15 };
 
@@ -64,7 +79,7 @@ typedef struct CbNode {
     char model[8];                      /* "ams1", "ams2", "ams_ht" */
     char name[16];                      /* "ams1" ...: its place in the chain, as scribbler names it */
     uint8_t uid[CB_UID], identity[12];
-    bool powered;                       /* in the chain with power: listed in the roster */
+    bool powered;                       /* its cable in the chain (with the bridge's 24 V: reachable) */
     bool online;                        /* as the roster says (false while it restarts) */
     int64_t back_at;                    /* a restart: online again at this time (0: none) */
     int credits;                        /* given back to the host, not yet sent */
@@ -76,6 +91,8 @@ typedef struct CbNode {
     uint8_t out[1024];                  /* its frames for the host, not yet sent */
     int out_len;
     uint64_t frames_in, frames_out;
+    double tube;                        /* mm of tube from it to the splitter */
+    char spool[4][64];                  /* the person's word for each bay's spool (for the store: the same spool?) */
 } CbNode;
 
 struct CbMux {
@@ -90,11 +107,21 @@ struct CbMux {
     int in_len;
     int64_t now;
     uint64_t messages_in, messages_out, dropped, refused;
+    /* the filament path the units share: their tubes to the splitter, Bambu's buffer, the head */
+    FpPaths fp;
+    int64_t world_at;                   /* the motion is reckoned up to here (0: not yet) */
+    CfsLink *link;                      /* the head's, shared with the simulated machine (NULL: none) */
+    double e_mm, e_seen;                /* the head's extruder, as the machine says it */
+    uint32_t cuts, cuts_seen, cut;      /* its cutter's cuts; those that cut filament of ours */
+    bool machine;                       /* the machine has spoken */
+    bool buffer_stuck;                  /* the person's: Bambu's buffer's slider sticks ... */
+    double stuck_at;                    /* ... here */
     /* the device around it */
     void *opaque;
     void (*send)(void *opaque, const uint8_t *buf, int len);      /* bytes to the host */
     void (*wake)(void *opaque, int node, int64_t at);             /* run the node's engine at this time (INT64_MAX: nothing waits) */
     void (*note)(void *opaque, const char *text);                 /* for the log */
+    void (*world)(void *opaque, int64_t at);                      /* reckon the motion again at this time (INT64_MAX: no need) */
 };
 
 static void G_GNUC_PRINTF(2, 3) cb_note(CbMux *m, const char *fmt, ...)
@@ -109,6 +136,9 @@ static void G_GNUC_PRINTF(2, 3) cb_note(CbMux *m, const char *fmt, ...)
         m->note(m->opaque, text);
     }
 }
+
+static void cb_world(CbMux *m, int64_t now);
+static int64_t cb_world_next(const CbMux *m, int64_t now);
 
 /* ---- clocks: a unit's clock (integral MHz) from the bridge's time in ns, and back ---- */
 
@@ -142,7 +172,7 @@ static void cb_message(CbMux *m, int type, const uint8_t *payload, int len)
     m->send(m->opaque, b, CB_HEADER + len);
 }
 
-/* the roster: every unit the bridge serves (a powered one in the chain), online or restarting */
+/* the roster: every unit the bridge serves (its virtual MCU: whether the AMS is reachable is the link's business), online or restarting */
 static void cb_roster(CbMux *m)
 {
     uint8_t p[5 + CB_NODES * (CB_UID + 1)];
@@ -155,7 +185,7 @@ static void cb_roster(CbMux *m)
     for (i = 0; i < m->n; i++) {
         CbNode *n = &m->node[i];
 
-        if (m->power && n->powered) {
+        {
             memcpy(p + 5 + count * (CB_UID + 1), n->uid, CB_UID);
             p[5 + count * (CB_UID + 1) + CB_UID] = n->online ? 1 : 0;
             count++;
@@ -285,6 +315,7 @@ static void cb_node_run(CbNode *n, int64_t now)
     CbMux *m = n->mux;
 
     m->now = now;
+    cb_world(m, now);
     if (n->back_at && now >= n->back_at) {
         cb_node_start(n);
         cb_roster_changed(m);
@@ -294,7 +325,7 @@ static void cb_node_run(CbNode *n, int64_t now)
         m->wake(m->opaque, n->index, n->back_at);
         return;
     }
-    if (n->powered && m->power && n->online) {
+    if (n->online) {
         ksim_run(n->k, cb_clock(n, now));
         cb_flush(n);
     }
@@ -344,6 +375,10 @@ static bool cb_node_make(CbMux *m, int index, const char *model, const uint8_t u
     }
     n->mhz = (uint64_t)(n->k->freq / 1e6 + 0.5);
     ks_oams_set_identity(n->k, identity);
+    n->tube = CB_AMS_TUBE;
+    KS_OAMS(n->k)->fil.tube = n->tube + CB_SPLIT_TUBE + CB_BUF_TUBE;
+    KS_OAMS(n->k)->fp = &m->fp;
+    fp_add(&m->fp, &KS_OAMS(n->k)->fil, index);
     n->powered = true;
     if (index >= m->n) {
         m->n = index + 1;
@@ -351,49 +386,39 @@ static bool cb_node_make(CbMux *m, int index, const char *model, const uint8_t u
     return true;
 }
 
-static void cb_node_power(CbNode *n, bool on)
-{
-    if (on == n->powered) {
-        return;
-    }
-    n->powered = on;
-    n->online = false;
-    n->out_len = n->credits = 0;
-    if (on && n->mux->power) {
-        cb_node_start(n);
-    }
-}
-
-/* the bridge's 24 V: every unit loses power, or has it back */
-static void cb_power(CbMux *m, bool on)
+/*
+ * Each AMS's link: its virtual MCU is the bridge's, so its Klipper session goes on whether or not the AMS
+ * is there; what the host hears is the link (ams_link_status, C1 7.2): unreachable while the AMS's cable
+ * or the bridge's 24 V is off.  Its operation in flight fails then, and nothing moves.
+ */
+static void cb_links(CbMux *m)
 {
     int i;
 
-    if (on == m->power) {
-        return;
-    }
-    m->power = on;
     for (i = 0; i < m->n; i++) {
         CbNode *n = &m->node[i];
 
-        n->online = false;
-        n->out_len = n->credits = 0;
-        if (on && n->powered) {
-            cb_node_start(n);
-        }
+        ks_oams_set_link(n->k, m->power && n->powered);
+        cb_flush(n);
     }
-    cb_roster_changed(m);
 }
 
-/* a unit's 6-pin cable: it and every unit behind it in the chain lose power (or have it back) */
+/* the bridge's 24 V: every AMS loses power, or has it back */
+static void cb_power(CbMux *m, bool on)
+{
+    m->power = on;
+    cb_links(m);
+}
+
+/* a unit's 6-pin cable: it and every unit behind it in the chain are cut off (or back) */
 static void cb_chain(CbMux *m, int index, bool on)
 {
     int i;
 
     for (i = index; i < m->n; i++) {
-        cb_node_power(&m->node[i], on);
+        m->node[i].powered = on;
     }
-    cb_roster_changed(m);
+    cb_links(m);
 }
 
 /* ---- from the host ---- */
@@ -427,14 +452,18 @@ static void cb_host_data(CbMux *m, const uint8_t *p, int len)
         cb_note(m, "HOST_DATA that is not one Klipper frame refused");
         return;
     }
-    if (!n || !n->powered || !m->power || !n->online) {
+    if (!n || !n->online) {
         m->dropped++;                   /* for a unit that is not there: lost, as on the unit's bus */
         return;
     }
     n->frames_in++;
     n->credits++;
+    cb_world(m, m->now);
     ksim_rx(n->k, p + CB_UID, flen, cb_clock(n, m->now));
     cb_flush(n);
+    if (m->world) {
+        m->world(m->opaque, cb_world_next(m, m->now));
+    }
 }
 
 static void cb_take(CbMux *m, int type, const uint8_t *p, int len)
@@ -517,6 +546,136 @@ static void cb_init(CbMux *m)
 {
     m->power = true;
     m->generation = 1;
+    m->fp.tube = CB_AMS_TUBE + CB_SPLIT_TUBE + CB_BUF_TUBE;
+    m->fp.gears = CB_GEARS;
+    m->fp.cutter = CB_CUTTER;
+    m->fp.nozzle = CB_NOZZLE;
+    m->fp.joint = CB_SPLIT_TUBE + CB_BUF_TUBE;
+    m->fp.inlet = CB_INLET;
+    m->fp.xbuf_at = CB_BUF_TUBE;
+    m->fp.xtravel[0] = CB_BUF_TRAVEL;
+    m->fp.xrest = 0.5;
+    m->fp.xslack[0] = CB_BUF_TRAVEL * m->fp.xrest;
+    m->fp.detach = true;
+    fp_init(&m->fp);
+}
+
+/* the buffer's reading the bridge relays to every unit (0 stretched .. 1 compressed) */
+static float cb_fps(const CbMux *m)
+{
+    return m->fp.xslack[0] / m->fp.xtravel[0];
+}
+
+/* something of ours is beyond a hub (the extruder may move it), or a motor turns */
+static int cb_busy(const CbMux *m)
+{
+    int i, busy = 0;
+
+    for (i = 0; i < FP_LOOSE; i++) {
+        busy |= m->fp.loose[i].out >= 0;
+    }
+    for (i = 0; i < m->n; i++) {
+        KsOams *o = KS_OAMS(m->node[i].k);
+
+        busy |= o->fil.out >= 0;
+        if (o->fil.out >= 0 && (o->op || o->follower || o->motor != 0)) {
+            return 2;
+        }
+    }
+    return busy;
+}
+
+/* the units' filament at the head's entry: 1 + 4 * unit + bay, 0 none (a loose piece: as its unit's) */
+static int cb_at_head(const CbMux *m)
+{
+    int i;
+
+    for (i = 0; i < m->n; i++) {
+        const FpFil *f = &KS_OAMS(m->node[i].k)->fil;
+
+        if (fp_at_head(&m->fp, f)) {
+            return 1 + 4 * i + f->out;
+        }
+    }
+    for (i = 0; i < FP_LOOSE; i++) {
+        if (fp_at_head(&m->fp, &m->fp.loose[i])) {
+            return 1 + 4 * m->fp.loose[i].unit + m->fp.loose[i].out;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The motion up to `now` (the bridge's time): what the machine says of the head (its extruder, its cutter's
+ * cuts) first, then every unit's filament and the loose pieces in slices of CB_SLICE, the buffer's reading
+ * relayed to each unit as it goes; then what the machine is told (the filament at the head's entry).
+ */
+static void cb_world(CbMux *m, int64_t now)
+{
+    double dt, de[FP_PATHS] = { 0 };
+    int64_t from = m->world_at;
+    int steps, k, i;
+
+    if (m->link && qatomic_read(&m->link->machine_seq)) {
+        double e = m->link->e_mm;
+        uint32_t cuts = qatomic_read(&m->link->cuts);
+
+        if (!m->machine) {
+            m->machine = true;
+            m->e_seen = e;
+            m->cuts_seen = cuts;
+        }
+        m->e_mm = e;
+        m->cuts = cuts;
+    }
+    if (!from || now <= from) {
+        m->world_at = now > from ? now : from;
+        return;
+    }
+    if (m->cuts != m->cuts_seen) {
+        m->cut += fp_cut(&m->fp, 0) > 0;
+        m->cuts_seen = m->cuts;
+    }
+    dt = (now - from) / 1e9;
+    de[0] = m->e_mm - m->e_seen;
+    steps = de[0] != 0 || cb_busy(m) == 2 ? (int)(dt / CB_SLICE) + 1 : 1;
+    if (steps > 5000) {
+        steps = 5000;
+    }
+    for (k = 1; k <= steps; k++) {
+        int64_t t = from + (int64_t)((now - from) * (double)k / steps);
+        float fps = cb_fps(m);
+        double d[FP_PATHS] = { de[0] / steps };
+
+        for (i = 0; i < m->n; i++) {
+            CbNode *n = &m->node[i];
+
+            KS_OAMS(n->k)->fps = fps;
+            ks_oams_step(n->k, cb_clock(n, t), dt / steps, d[0], m->power && n->powered && n->online);
+        }
+        fp_move_loose(&m->fp, d);
+        if (m->buffer_stuck) {
+            m->fp.xslack[0] = m->stuck_at;      /* (the filament moves on; the reading stays) */
+        }
+    }
+    for (i = 0; i < m->n; i++) {
+        KS_OAMS(m->node[i].k)->fps = cb_fps(m);
+    }
+    m->e_seen = m->e_mm;
+    m->world_at = now;
+    if (m->link) {
+        qatomic_set(&m->link->at_toolhead, cb_at_head(m));
+        qatomic_set(&m->link->xbuf_um, -1);         /* (Bambu's buffer is wired to the bridge, not to the printer) */
+        qatomic_set(&m->link->box_seq, m->link->box_seq + 1);
+    }
+}
+
+/* when the motion wants reckoning again */
+static int64_t cb_world_next(const CbMux *m, int64_t now)
+{
+    int busy = cb_busy(m);
+
+    return busy == 2 ? now + CB_WORLD_NS : busy || m->link ? now + CB_LOOK_NS : INT64_MAX;
 }
 
 static void cb_start(CbMux *m, int64_t now)
@@ -524,10 +683,9 @@ static void cb_start(CbMux *m, int64_t now)
     int i;
 
     m->now = now;
+    m->world_at = now ? now : 1;
     for (i = 0; i < m->n; i++) {
-        if (m->node[i].powered) {
-            cb_node_start(&m->node[i]);
-        }
+        cb_node_start(&m->node[i]);
     }
 }
 
@@ -548,7 +706,7 @@ static bool cb_spool(const char *word, bool *present, int *tag, KsOamsTag *t, in
     *present = false;
     *tag = 0;
     *percent = 100;
-    if (!strcmp(word, "none") || !strcmp(word, "empty")) {
+    if (!strcmp(word, "none")) {
         return true;
     }
     snprintf(buf, sizeof(buf), "%s", word);
@@ -596,7 +754,8 @@ static bool cb_spool(const char *word, bool *present, int *tag, KsOamsTag *t, in
 
 /*
  * One word of the person at the printer: "ams1a=SPOOL" (a spool in bay a of the first AMS; "none"),
- * "ams1a=out" / "=in" (its filament pulled out of the inlet, put back), "ams1a_tag=unreadable" / "=ok",
+ * "ams1a=out" / "=in" (its filament pulled out of the inlet, put back), "ams1a=empty" (its spool runs out
+ * now), "ams1a=jam" (stuck in the AMS), "=clog" (blocked past the buffer), "=ok" (freed), "ams1a_tag=unreadable" / "=ok",
  * "ams2=off" / "=on" (its cable: it and those behind it), "bridge=off" / "=on" (the 24 V).
  * False with why: not one of them.
  */
@@ -613,12 +772,25 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
     }
     snprintf(key, sizeof(key), "%.*s", (int)(eq - word), word);
     eq++;
+    cb_world(m, m->now);
     if (!strcmp(key, "bridge")) {
         if (strcmp(eq, "off") && strcmp(eq, "on")) {
             snprintf(why, why_len, "bridge=off or bridge=on");
             return false;
         }
         cb_power(m, !strcmp(eq, "on"));
+        return true;
+    }
+    if (!strcmp(key, "buffer")) {
+        if (strcmp(eq, "stuck") && strcmp(eq, "ok")) {
+            snprintf(why, why_len, "buffer=stuck or buffer=ok");
+            return false;
+        }
+        m->buffer_stuck = !strcmp(eq, "stuck");
+        m->stuck_at = m->fp.xslack[0];
+        for (u = 0; u < m->n; u++) {
+            KS_OAMS(m->node[u].k)->buffer_stuck = m->buffer_stuck;
+        }
         return true;
     }
     if (strncmp(key, "ams", 3) || key[3] < '1' || key[3] > '4') {
@@ -631,6 +803,30 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
         return false;
     }
     n = &m->node[u];
+    if (key[4] == '_') {
+        /* the unit's air and its dryer: amsN_rh=PERCENT, amsN_temp=DEGREES, amsN_door=open|closed, amsN_heater=overheat|ok, amsN_fan=stalled|ok */
+        KsOams *o = KS_OAMS(n->k);
+        const char *what = key + 5;
+        char *end;
+        double v = strtod(eq, &end);
+
+        if (!strcmp(what, "rh") && *eq && !*end && v >= 0 && v <= 100) {
+            o->room_rh = v;
+        } else if (!strcmp(what, "temp") && *eq && !*end && v >= -20 && v <= 60) {
+            o->room_c = v;
+        } else if (!strcmp(what, "door") && (!strcmp(eq, "open") || !strcmp(eq, "closed"))) {
+            o->door_closed = !strcmp(eq, "closed");
+        } else if (!strcmp(what, "heater") && (!strcmp(eq, "overheat") || !strcmp(eq, "ok"))) {
+            o->heater_hot = !strcmp(eq, "overheat");
+        } else if (!strcmp(what, "fan") && (!strcmp(eq, "stalled") || !strcmp(eq, "ok"))) {
+            o->fan_stalled = !strcmp(eq, "stalled");
+        } else {
+            snprintf(why, why_len, "%s=%s? %s_rh=PERCENT, %s_temp=DEGREES (-20 to 60), %s_door=open|closed, %s_heater=overheat|ok, "
+                     "%s_fan=stalled|ok", key, eq, n->name, n->name, n->name, n->name, n->name);
+            return false;
+        }
+        return true;
+    }
     if (!key[4]) {
         if (strcmp(eq, "off") && strcmp(eq, "on")) {
             snprintf(why, why_len, "%s=off or %s=on", key, key);
@@ -659,7 +855,12 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
             snprintf(why, why_len, "\"%s\"? a bay is %.5s", key, key);
             return false;
         } else if (!strcmp(eq, "out") || !strcmp(eq, "in")) {
-            ks_oams_set_bay(n->k, b, !strcmp(eq, "in"), y->tag, NULL, y->percent);
+            ks_oams_set_bay(n->k, b, !strcmp(eq, "in") && y->left_mm > 0, y->tag, NULL, y->percent);
+        } else if (!strcmp(eq, "empty")) {
+            ks_oams_run_out(n->k, b);
+        } else if (!strcmp(eq, "jam") || !strcmp(eq, "clog") || !strcmp(eq, "ok")) {
+            y->jam = !strcmp(eq, "jam") || (y->jam && strcmp(eq, "ok"));
+            y->clog = !strcmp(eq, "clog") || (y->clog && strcmp(eq, "ok"));
         } else {
             bool present;
             int tag, percent;
@@ -669,9 +870,187 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
                 return false;
             }
             ks_oams_set_bay(n->k, b, present, tag, &t, percent);
+            snprintf(n->spool[b], sizeof(n->spool[b]), "%s", eq);
         }
     }
     cb_flush(n);
+    if (m->world) {
+        m->world(m->opaque, cb_world_next(m, m->now));
+    }
+    return true;
+}
+
+/* ---- how the units were left: the store (store=FILE), kept over a restart ---- */
+
+#define CB_PUT(...) do { if (n < max - 1) { n += snprintf(out + n, max - n, __VA_ARGS__); } if (n > max - 1) { n = max - 1; } } while (0)
+
+static const char *cb_uid_text(const CbNode *n, char text[13])
+{
+    snprintf(text, 13, "%02x%02x%02x%02x%02x%02x", n->uid[0], n->uid[1], n->uid[2], n->uid[3], n->uid[4], n->uid[5]);
+    return text;
+}
+
+/*
+ * Lines for the next start, false while something moves:
+ *   fil UID BAY TIP BUF LOADED    a unit's filament beyond its hub (LOADED 1: the host loaded it)
+ *   tail UID BAY TIP TAIL         ... whose spool has ended, its tail still in the unit
+ *   loose UID BAY TIP TAIL TUBE   a piece whose tail has left its unit
+ *   left UID BAY MM SPOOL         what is left on a bay's spool, the person's word for that spool
+ *   buffer SLACK                  Bambu's buffer, compressed so far
+ *   air UID ROOM_C ROOM_RH CHAMBER_C AH DRIED   the room's air around a unit, the air inside it
+ *   dry UID STATE TARGET LEFT HOLD ROTATE        a dryer's cycle (it outlives the host's session, and a restart)
+ */
+static bool cb_save(const CbMux *m, char *out, int max)
+{
+    char u[13];
+    int n = 0, i, b;
+
+    out[0] = 0;
+    for (i = 0; i < m->n; i++) {
+        const KsOams *o = KS_OAMS(m->node[i].k);
+
+        if (o->op || o->motor != 0) {
+            return false;               /* (while a motor turns; a print's follower that stands is written down) */
+        }
+    }
+    for (i = 0; i < m->n; i++) {
+        const CbNode *nd = &m->node[i];
+        const KsOams *o = KS_OAMS(nd->k);
+
+        cb_uid_text(nd, u);
+        if (o->fil.out >= 0 && !o->fil.ended) {
+            CB_PUT("fil %s %c %.1f %.1f %d\n", u, 'a' + o->fil.out, o->fil.tip, o->fil.buf, o->loaded == o->fil.out);
+        } else if (o->fil.out >= 0) {
+            CB_PUT("tail %s %c %.1f %.1f\n", u, 'a' + o->fil.out, o->fil.tip, o->fil.tail);
+        }
+        CB_PUT("air %s %.1f %.1f %.2f %.2f %d\n", u, o->room_c, o->room_rh, o->chamber_c, o->ah, o->dried);
+        if (o->dryer_state != OAMS_D_OFF) {
+            CB_PUT("dry %s %d %u %u %d %d\n", u, o->dryer_state, o->dryer_target, o->dryer_left_s, o->dryer_hold, o->rotate);
+        }
+        for (b = 0; b < o->bays; b++) {
+            if (nd->spool[b][0] && strcmp(nd->spool[b], "none")) {
+                CB_PUT("left %s %c %.0f %s\n", u, 'a' + b, o->bay[b].left_mm, nd->spool[b]);
+            }
+        }
+    }
+    for (i = 0; i < FP_LOOSE; i++) {
+        const FpFil *f = &m->fp.loose[i];
+
+        if (f->out >= 0 && f->unit < m->n) {
+            CB_PUT("loose %s %c %.1f %.1f %.1f\n", cb_uid_text(&m->node[f->unit], u), 'a' + f->out, f->tip, f->tail, f->tube);
+        }
+    }
+    CB_PUT("buffer %.2f\n", m->fp.xslack[0]);
+    return true;
+}
+#undef CB_PUT
+
+/* one line of the store, after the bays were given (cb_control): false, not understood */
+static bool cb_restore(CbMux *m, const char *line)
+{
+    char word[8], uid[16], bay, spool[64];
+    double a = 0, b = 0, c = 0;
+    int loaded = 0, i, got;
+    CbNode *n = NULL;
+
+    got = sscanf(line, "%7s %15s %c %lf %lf %lf", word, uid, &bay, &a, &b, &c);
+    if (got >= 2 && (!strcmp(word, "air") || !strcmp(word, "dry"))) {
+        double v[5] = { 0 };
+        int dried = 0;
+
+        for (i = 0; i < m->n; i++) {
+            char u[13];
+
+            if (!strcmp(cb_uid_text(&m->node[i], u), uid)) {
+                n = &m->node[i];
+            }
+        }
+        if (!n) {
+            return false;
+        }
+        if (!strcmp(word, "air") && sscanf(line, "%*s %*s %lf %lf %lf %lf %d", &v[0], &v[1], &v[2], &v[3], &dried) == 5) {
+            KsOams *o = KS_OAMS(n->k);
+
+            o->room_c = v[0];
+            o->room_rh = v[1];
+            o->chamber_c = o->heater_c = v[2];
+            o->ah = v[3];
+            o->dried = dried;
+            return true;
+        }
+        if (!strcmp(word, "dry") && sscanf(line, "%*s %*s %lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4]) == 5 &&
+            ks_oams_dryer(KS_OAMS(n->k)) && v[0] > OAMS_D_OFF && v[0] <= OAMS_D_FAULT) {
+            KsOams *o = KS_OAMS(n->k);
+
+            o->dryer_state = (int)v[0];
+            o->dryer_target = (uint16_t)v[1];
+            o->dryer_left_s = (uint32_t)v[2];
+            o->dryer_hold = v[3] != 0;
+            o->rotate = v[4] != 0;
+            if (o->dryer_state == OAMS_D_FAULT) {
+                o->dryer_state = OAMS_D_OFF;    /* (the fault's cause was the person's, not kept) */
+            }
+            return true;
+        }
+        return false;
+    }
+    if (got >= 2 && !strcmp(word, "buffer")) {
+        m->fp.xslack[0] = atof(uid) < 0 ? 0 : atof(uid) > m->fp.xtravel[0] ? m->fp.xtravel[0] : atof(uid);
+        return true;
+    }
+    for (i = 0; i < m->n; i++) {
+        char u[13];
+
+        if (!strcmp(cb_uid_text(&m->node[i], u), uid)) {
+            n = &m->node[i];
+        }
+    }
+    if (got < 4 || !n || bay < 'a' || bay >= 'a' + KS_OAMS(n->k)->bays) {
+        return false;                   /* (a unit no longer in the chain: forgotten) */
+    }
+    {
+        KsOams *o = KS_OAMS(n->k);
+        int y = bay - 'a';
+
+        if (!strcmp(word, "fil") && got >= 5 && sscanf(line, "%*s %*s %*c %*f %*f %d", &loaded) == 1) {
+            o->fil.out = y;
+            o->fil.tip = a;
+            o->fil.buf = b;
+            o->fil.ended = false;
+            o->loaded = loaded ? y : -1;
+        } else if (!strcmp(word, "tail") && got >= 5) {
+            o->fil.out = y;
+            o->fil.tip = a;
+            o->fil.ended = true;
+            o->fil.tail = b;
+        } else if (!strcmp(word, "loose") && got == 6) {
+            for (i = 0; i < FP_LOOSE; i++) {
+                if (m->fp.loose[i].out < 0) {
+                    memset(&m->fp.loose[i], 0, sizeof(FpFil));
+                    m->fp.loose[i].out = y;
+                    m->fp.loose[i].unit = n->index;
+                    m->fp.loose[i].tip = a;
+                    m->fp.loose[i].ended = true;
+                    m->fp.loose[i].tail = b;
+                    m->fp.loose[i].tube = c;
+                    break;
+                }
+            }
+        } else if (!strcmp(word, "left") && sscanf(line, "%*s %*s %*c %lf %63s", &a, spool) == 2) {
+            /* the same spool as was left there: what is left of it */
+            if (!strcmp(spool, n->spool[y])) {
+                o->bay[y].left_mm = a < 0 ? 0 : a > o->bay[y].total_mm ? o->bay[y].total_mm : a;
+                o->bay[y].percent = (int)(o->bay[y].left_mm * 100 / o->bay[y].total_mm + 0.99);
+                if (o->bay[y].left_mm <= 0) {
+                    o->bay[y].present = false;  /* it ran out */
+                    o->bay[y].reading = 0;
+                    o->bay[y].state = OAMS_T_EMPTY;
+                }
+            }
+        } else {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -699,8 +1078,12 @@ enum { CB_STR_MANUFACTURER = 1, CB_STR_PRODUCT, CB_STR_SERIAL };
 struct CortexBridge {
     USBDevice dev;
     char *units, *manufacturer, *bays_file, *tap_file;           /* (its serial number: USB's own serial=) */
+    char *feed_link, *store_file;
     CbMux mux;
     QEMUTimer *timer;                   /* the bridge's own: the roster's repeats */
+    QEMUTimer *world_timer;             /* the filament's motion */
+    char stored[4096];                  /* what the store has */
+    int64_t stored_at;                  /* when it was written */
     QEMUTimer *node_timer[CB_NODES];
     uint8_t coding[7];
     uint8_t out[CB_OUT_BUF];            /* for the IN pipe */
@@ -803,6 +1186,47 @@ static void cb_dev_wake(void *opaque, int node, int64_t at)
         timer_del(s->node_timer[node]);
     } else {
         timer_mod(s->node_timer[node], at);
+    }
+}
+
+/* how the units stand, written down when it has changed and nothing moves */
+static void cb_store(CortexBridge *s)
+{
+    char text[sizeof(s->stored)];
+
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    /* (at most every 2 s: while printing, what is left on the spool changes all the time) */
+    if (s->store_file && *s->store_file && now - s->stored_at >= 2000000000LL && cb_save(&s->mux, text, sizeof(text)) &&
+        strcmp(text, s->stored)) {
+        if (g_file_set_contents(s->store_file, text, -1, NULL)) {
+            strcpy(s->stored, text);
+            s->stored_at = now;
+        }
+    }
+}
+
+static void cb_dev_world(void *opaque, int64_t at)
+{
+    CortexBridge *s = opaque;
+
+    if (at == INT64_MAX) {
+        timer_del(s->world_timer);
+    } else if (!timer_pending(s->world_timer) || timer_expire_time_ns(s->world_timer) > at) {
+        timer_mod(s->world_timer, at);
+    }
+}
+
+static void cb_world_timer(void *opaque)
+{
+    CortexBridge *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), next;
+
+    cb_world(&s->mux, now);
+    cb_store(s);
+    next = cb_world_next(&s->mux, now);
+    if (next != INT64_MAX) {
+        timer_mod(s->world_timer, next);
     }
 }
 
@@ -970,28 +1394,43 @@ static char *cb_get_status(Object *obj, Error **errp)
 
     g_string_append_printf(j, "{\"serial\": \"%s\", \"manufacturer\": \"%s\", \"usb\": %s, \"power\": %s, \"session\": %s, \"spoke\": %s, "
                               "\"generation\": %u, \"messages_in\": %" PRIu64 ", \"messages_out\": %" PRIu64 ", \"dropped\": %" PRIu64
-                              ", \"refused\": %" PRIu64 ", \"units\": [",
+                              ", \"refused\": %" PRIu64,
                            s->dev.serial, s->manufacturer ? s->manufacturer : "OpenAMS", s->dev.attached ? "true" : "false",
                            s->mux.power ? "true" : "false", s->mux.session ? "true" : "false", s->mux.spoke ? "true" : "false",
                            s->mux.generation, s->mux.messages_in, s->mux.messages_out, s->mux.dropped, s->mux.refused);
+    cb_world(&s->mux, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    g_string_append_printf(j, ", \"buffer\": %.3f, \"at_head\": %d, \"cuts\": %u, \"head\": %s, \"loose\": [",
+                           cb_fps(&s->mux), cb_at_head(&s->mux), s->mux.cut, s->mux.link ? "true" : "false");
+    for (i = 0, b = 0; i < FP_LOOSE; i++) {
+        const FpFil *f = &s->mux.fp.loose[i];
+
+        if (f->out >= 0) {
+            g_string_append_printf(j, "%s{\"unit\": %d, \"bay\": %d, \"tip\": %.1f, \"tail\": %.1f}", b++ ? ", " : "", f->unit, f->out, f->tip,
+                                   f->tail);
+        }
+    }
+    g_string_append(j, "], \"units\": [");
     for (i = 0; i < s->mux.n; i++) {
         CbNode *n = &s->mux.node[i];
         KsOams *o = KS_OAMS(n->k);
 
         g_string_append_printf(j, "%s{\"name\": \"%s\", \"model\": \"%s\", \"uid\": \"%02x%02x%02x%02x%02x%02x\", \"powered\": %s, "
                                   "\"online\": %s, \"configured\": %s, \"shutdown\": %s, \"armed\": %s, \"error\": \"%s\", "
-                                  "\"loaded\": %d, \"op\": %d, \"frames_in\": %" PRIu64 ", \"frames_out\": %" PRIu64 ", \"bays\": [",
+                                  "\"loaded\": %d, \"op\": %d, \"follower\": %s, \"motor\": %.0f, \"odometer\": %.1f, \"out\": %d, "
+                                  "\"tip\": %.1f, \"ended\": %s, \"tail\": %.1f, \"tube\": %.0f, \"frames_in\": %" PRIu64 ", \"frames_out\": %" PRIu64
+                                  ", \"bays\": [",
                                i ? ", " : "", n->name, n->model, n->uid[0], n->uid[1], n->uid[2], n->uid[3], n->uid[4], n->uid[5],
                                n->powered ? "true" : "false", n->online ? "true" : "false", n->k->configured ? "true" : "false",
                                n->k->shutdown ? "true" : "false", o->armed ? "true" : "false", n->k->error, o->loaded,
-                               o->op, n->frames_in, n->frames_out);
+                               o->op, o->follower ? "true" : "false", o->motor, o->odo, o->fil.out, o->fil.tip,
+                               o->fil.ended ? "true" : "false", o->fil.tail, fp_tube(&s->mux.fp, &o->fil), n->frames_in, n->frames_out);
         for (b = 0; b < o->bays; b++) {
             KsOamsBay *y = &o->bay[b];
 
             g_string_append_printf(j, "%s{\"present\": %s, \"tag\": %d, \"state\": %d, \"material\": \"%s\", \"code\": \"%s\", "
-                                      "\"rgba\": \"%08x\", \"percent\": %d}",
+                                      "\"rgba\": \"%08x\", \"percent\": %d, \"left_mm\": %.0f, \"jam\": %s, \"clog\": %s}",
                                    b ? ", " : "", y->present ? "true" : "false", y->tag, y->state, y->spool.material,
-                                   y->spool.code, y->spool.rgba, y->percent);
+                                   y->spool.code, y->spool.rgba, y->percent, y->left_mm, y->jam ? "true" : "false", y->clog ? "true" : "false");
         }
         g_string_append(j, "]}");
     }
@@ -1062,8 +1501,34 @@ static void cb_realize(USBDevice *dev, Error **errp)
     for (i = 0; i < CB_NODES; i++) {
         s->node_timer[i] = timer_new_ns(QEMU_CLOCK_VIRTUAL, cb_node_timer, &s->mux.node[i]);
     }
+    s->mux.world = cb_dev_world;
+    s->world_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, cb_world_timer, s);
+    if (s->feed_link && *s->feed_link) {
+        /* the head the units feed: its extruder, its cutter, its filament sensor (printer_boards.c feed_tick()) */
+        g_autofree char *path = g_strdup_printf("%s0", s->feed_link);
+
+        s->mux.link = cpu_clock_share_file(path, sizeof(CfsLink));
+        if (!s->mux.link) {
+            warn_report("cortex bridge: cannot share %s: the filament reaches no head", path);
+        }
+    }
     cb_start(&s->mux, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
     cb_read_bays(s);
+    if (s->store_file && *s->store_file) {
+        g_autofree char *text = NULL;
+
+        if (g_file_get_contents(s->store_file, &text, NULL, NULL)) {
+            g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+
+            for (i = 0; lines[i]; i++) {
+                if (*g_strstrip(lines[i]) && !cb_restore(&s->mux, lines[i])) {
+                    warn_report("cortex bridge: %s: \"%s\" not understood (or of a unit no longer there)", s->store_file, lines[i]);
+                }
+            }
+            snprintf(s->stored, sizeof(s->stored), "%s", text);
+        }
+    }
+    timer_mod(s->world_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + CB_LOOK_NS);
     cb_handle_reset(dev);
     cb_tap(s, "# plugged in: Cortex Bridge 1a86:fe11, %s, serial %s, %d AMS", s->manufacturer ? s->manufacturer : "OpenAMS", dev->serial,
            s->mux.n);
@@ -1076,6 +1541,7 @@ static void cb_unrealize(USBDevice *dev)
 
     cb_tap(s, "# pulled out");
     timer_free(s->timer);
+    timer_free(s->world_timer);
     for (i = 0; i < CB_NODES; i++) {
         timer_free(s->node_timer[i]);
         if (s->mux.node[i].k) {
@@ -1094,6 +1560,8 @@ static const Property cb_properties[] = {
     DEFINE_PROP_STRING("manufacturer", CortexBridge, manufacturer),
     DEFINE_PROP_STRING("bays", CortexBridge, bays_file),
     DEFINE_PROP_STRING("tap", CortexBridge, tap_file),
+    DEFINE_PROP_STRING("feed-link", CortexBridge, feed_link),
+    DEFINE_PROP_STRING("store", CortexBridge, store_file),
 };
 
 static void cb_class_init(ObjectClass *oc, const void *data)

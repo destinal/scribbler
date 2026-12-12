@@ -11,25 +11,39 @@
  * CLOCK_FREQ, MCU and version strings, HOST_WATCHDOG_MS and the AMS_REASON_* numbers are taken
  * from C1 and the host's lookups, and the numbers C1 does not give are chosen (marked so below).
  *
- * What is modelled (stage 2 of the OpenAMS plan: the command table, no filament physics):
+ * What is modelled:
  *   - the session: armed at finalize_config, any inbound command keeps the host watchdog fed; it
  *     fires after HOST_WATCHDOG_MS without one: the pending operation ends SESSION_LOST, the
  *     unit latches host_communication_lost and shuts down (only FIRMWARE_RESTART, or the
  *     bridge's config_reset and a new configuration, recovers it);
  *   - admission (configured, watchdog armed, not shut down, the AMS reachable), and exactly one
  *     terminal status per accepted generation, after motion stopped; busy and refusals at once;
- *   - load, calibration and unload with the odometer turning at the feed's speed (no buffer and
- *     no path yet: a load ends when the host confirms arrival, or with FEED_OVERRUN at the
- *     bridge's limit, ptfe length + 200 mm); the follower's requests;
+ *   - the filament: each AMS's bays and hub on the path the bridge's units share (filament_path.c.inc:
+ *     the AMS's tube to the splitter, Bambu's buffer before the head, the head's gears, cutter and
+ *     nozzle; ks_oams_step()).  A load feeds at full speed until the buffer starts to compress, then
+ *     slowly, and holds once it is nearly full: it ends when the host confirms arrival (success, the
+ *     distance fed), with FEED_OVERRUN at the bridge's limit (ptfe length + 200 mm), FEED_STALLED when
+ *     nothing moves, or ARRIVAL_ACK_TIMEOUT; a failed or cancelled load and a calibration rewind to the
+ *     bay first.  An unload pulls back to the bay (RETRACT_TIMEOUT when the extruder's gears hold it).
+ *     The follower keeps the buffer near its middle while the extruder draws.  The odometer counts
+ *     what leaves the AMS (1.14 clicks a mm); a spool's amount goes down by it and runs out;
  *   - telemetry (stats several times a second, the current once a second, the polled board,
  *     domain, dryer and environment statuses), identity, link status;
  *   - tags as the AMS's decoded summary (ams_tray_info), reads (2 s), the stored setting of a
- *     bay (ams_set_tray_info, its two results); dryer start/stop as a timed state machine
- *     without heat; the fault clear.
+ *     bay (ams_set_tray_info, its two results);
+ *   - the air inside (ks_oams_air()): the room's around it, which an AMS 1 only follows; a dryer's
+ *     heater and chamber (first order: 70 C above the room at full power, 5 min to most of it), its
+ *     fan, its vents (open near the target, closed while heating up and for the sealed cooldown),
+ *     the absolute humidity falling towards 2 g/m3 while the vents are open and drifting back to
+ *     the room's over hours after; the states preheat, timed, hold, cooldown and their time; faults
+ *     the person makes (heater overheating, fan stalled; a door open withholds the heat) latched
+ *     until cleared, and the fault clear;
  * The bays (spools, tags) come from the person at the printer (ks_oams_bay()).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+
+#include "filament_path.c.inc"
 
 /* ---- C1's numbers ---- */
 
@@ -45,7 +59,8 @@ enum { OAMS_R_NONE = 0, OAMS_R_FEED_OVERRUN, OAMS_R_FEED_STALLED, OAMS_R_ARRIVAL
 enum { OAMS_M_IDLE = 0, OAMS_M_LOAD, OAMS_M_FOLLOW, OAMS_M_UNLOAD, OAMS_M_FAULT, OAMS_M_POSITIONING };
 enum { OAMS_STAGE_STOPPED = 0, OAMS_STAGE_FEED_TO_HUB = 1, OAMS_STAGE_TO_BUFFER = 3, OAMS_STAGE_FOLLOW = 4, OAMS_STAGE_UNLOAD_TO_HUB = 5 };
 enum { OAMS_D_OFF = 0, OAMS_D_PREHEAT, OAMS_D_HOLD, OAMS_D_TIMED, OAMS_D_COOLDOWN, OAMS_D_FAULT };
-enum { OAMS_F_NONE = 0, OAMS_F_HEATER_OVERTEMP = 3, OAMS_F_FAN_STALLED = 7, OAMS_F_HOST_LOST = 17, OAMS_F_LANE_OBSTRUCTED = 25 };
+enum { OAMS_F_NONE = 0, OAMS_F_HEATER_OVERTEMP = 3, OAMS_F_FAN_STALLED = 7, OAMS_F_HOST_LOST = 17, OAMS_F_BUFFER_INVALID = 19,
+       OAMS_F_STARVED = 21, OAMS_F_FOLLOWER_STALLED = 22, OAMS_F_LANE_OBSTRUCTED = 25 };
 enum { OAMS_REQ_OK = 0, OAMS_REQ_BUSY, OAMS_REQ_BAD_BAY, OAMS_REQ_BAD_PARAM, OAMS_REQ_FAULTED, OAMS_REQ_UNAVAILABLE };
 /* ams_tray_info states */
 enum { OAMS_T_EMPTY = 0, OAMS_T_PRESENT, OAMS_T_READING, OAMS_T_NO_TAG, OAMS_T_DECODED, OAMS_T_FAILED };
@@ -63,6 +78,14 @@ enum { OAMS_AMS1 = 1, OAMS_AMS2, OAMS_HT };
 #define OAMS_CAL_MAX_CLICKS     11400           /* chosen: 10 m */
 #define OAMS_TICK_US            100000          /* the unit's own loop, 10 a second */
 #define OAMS_READ_TICKS         20              /* a tag read: 2 s (chosen) */
+#define OAMS_SLOW_MM_S          30.0            /* chosen: the feed once the buffer starts to compress */
+#define OAMS_SLOW_FPS           0.55            /* chosen: ... from this reading of the buffer on */
+#define OAMS_HOLD_FPS           0.9             /* chosen: a load stands at this reading, waiting for the host's arrival */
+#define OAMS_STALL_MS           2000            /* chosen: a motor that turns this long with nothing moving has stalled */
+#define OAMS_ARRIVAL_WAIT_MS    10000           /* chosen: a load standing at the buffer this long without the arrival */
+#define OAMS_FOLLOW_FPS         0.5             /* chosen: what the follower keeps the buffer at */
+#define OAMS_FOLLOW_GAIN        2000.0          /* chosen: mm/s of feed for the whole of the buffer's reading below that */
+#define OAMS_SPOOL_MM           330000.0        /* a full 1 kg spool of 1.75 mm PLA: 330 m (chosen for every spool) */
 #define OAMS_WRITE_TICKS        2               /* a stored setting written: 0.2 s (chosen) */
 
 /* ---- the responses ---- */
@@ -107,6 +130,9 @@ typedef struct KsOamsBay {
     int tag;                            /* the spool's tag: 0 none, 1 a Bambu tag, 2 one that can't be read */
     KsOamsTag spool;                    /* what a Bambu tag says */
     int percent;                        /* left on the spool (our view only: the AMS tells the host nothing of it) */
+    double left_mm, total_mm;           /* ... in mm of filament */
+    bool jam;                           /* stuck in the AMS: no motor moves it (the person's amsNx=jam) */
+    bool clog;                          /* blocked past the buffer, before the gears (amsNx=clog) */
     int state;                          /* what ams_tray_info says (OAMS_T_*) */
     bool stored;                        /* the bay's stored setting (ams_set_tray_info), for a spool without a tag */
     KsOamsTag setting;
@@ -126,16 +152,23 @@ typedef struct KsOams {
     bool op;                            /* one is in flight: */
     int action;                         /* OAMS_ST_LOADING, _UNLOADING or _CALIBRATING */
     int op_bay, op_gen;                 /* op_gen -1: a command without a generation */
-    double fed;                         /* clicks fed since its start (an unload: left to pull back) */
     double limit;                       /* clicks: past this without the arrival, the bridge's overrun */
     bool arrived, rewinding;
     int result, value;                  /* a failed or calibrating op's outcome, sent once rewound */
     uint32_t ptfe;                      /* config_oams_ptfe: clicks */
     int loaded;                         /* the bay whose filament is out to the head, -1 none */
-    double out_clicks;                  /* how far it is out */
     bool follower;
     uint32_t encoder;
     float fps;                          /* the relayed buffer (0..1): the bridge's, set from outside */
+    /* the filament (ks_oams_step(); the bridge's path, NULL: none) */
+    FpPaths *fp;
+    FpFil fil;                          /* the bay's filament beyond the hub */
+    double odo;                         /* mm the odometer has counted: what left the AMS, less what came back */
+    double op_odo;                      /* ... when the operation in flight began */
+    double motor;                       /* mm/s the hub's motor turns at now (< 0 pulls back) */
+    uint64_t moved_at;                  /* when the filament last moved (the unit's clock) */
+    uint64_t hold_at;                   /* when a load came to stand at the buffer (0: it does not) */
+    unsigned changed;                   /* bays whose report changed in the motion, to send (a bit each) */
     /* faults, latched per category */
     int motion_fault, dryer_fault, system_fault;
     bool reachable;
@@ -146,10 +179,16 @@ typedef struct KsOams {
     uint16_t dryer_target;
     uint32_t dryer_left_s;
     bool dryer_hold;
-    /* the room's air around it */
-    uint16_t rh_centipercent;
-    int16_t temp_centic;
+    /* the air: the room's around it, and inside it (ks_oams_air()) */
+    double room_c, room_rh;
+    double chamber_c, heater_c, ah;     /* inside: degrees C, the absolute humidity in g/m3 */
+    double heater_p;                    /* the heater's power, 0..1 */
+    int vent;                           /* 1 closed, 2 open */
+    bool dried;                         /* it dried: the room's moisture comes back in slowly */
+    bool rotate;                        /* the spools turn while it dries (the AMS 2 Pro) */
     bool door_closed;
+    bool heater_hot, fan_stalled;       /* the person's faults: the heater overheats, the fan stands */
+    bool buffer_stuck;                  /* the person's: Bambu's buffer stuck where it is (the bridge's) */
 } KsOams;
 
 static KsFamily ks_family_oams;
@@ -279,64 +318,158 @@ static void ks_oams_stats(KSim *k)
 
     for (i = 0; i < s->bays && i < 4; i++) {
         f1s[i] = s->bay[i].present;
-        hub[i] = s->loaded == i || (s->op && s->op_bay == i);
+        hub[i] = s->fil.out == i && s->fil.tip > 0 && !(s->fil.ended && s->fil.tail >= 0);
     }
     KS_SEND(k, KR_OAMS_STATS, ks_oams_float(s->fps), hub[0], hub[1], hub[2], hub[3], f1s[0], f1s[1], f1s[2], f1s[3], s->encoder);
 }
 
+/* the clicks fed since the operation in flight began */
+static double ks_oams_fed(const KsOams *s)
+{
+    return (s->odo - s->op_odo) * OAMS_CLICKS_PER_MM;
+}
+
+/* a load or calibration fails (or is cancelled): the filament goes back to the bay first, then the terminal */
+static void ks_oams_rewind(KsOams *s, int result, int value)
+{
+    s->result = result;
+    s->value = value;
+    s->rewinding = true;
+    s->hold_at = 0;
+}
+
+/* how the operation in flight goes, looked at in the unit's loop after the filament moved */
 static void ks_oams_motion(KSim *k)
 {
     KsOams *s = KS_OAMS(k);
-    double step = (s->rewinding || s->action == OAMS_ST_UNLOADING ? OAMS_RETRACT_MM_S : OAMS_FEED_MM_S) * OAMS_CLICKS_PER_MM * OAMS_TICK_US / 1e6;
+    /* (the motion may have been reckoned a little ahead of this tick: cb_world()) */
+    uint64_t still = k->now > s->moved_at ? k->now - s->moved_at : 0, ms = (uint64_t)k->freq / 1000;
 
     if (!s->op) {
+        /* the follower: its spool ran out, the buffer reads nothing it can trust, or the filament does not move */
+        if (s->follower && s->loaded >= 0) {
+            if (s->buffer_stuck) {
+                s->motion_fault = OAMS_F_BUFFER_INVALID;
+                s->follower = false;
+            } else if (!s->bay[s->loaded].present && !s->motion_fault) {
+                s->motion_fault = OAMS_F_STARVED;
+            } else if (s->motor > 0 && still > OAMS_STALL_MS * ms && !s->motion_fault) {
+                s->motion_fault = OAMS_F_FOLLOWER_STALLED;
+            }
+        }
         return;
     }
     if (s->rewinding || s->action == OAMS_ST_UNLOADING) {
-        double d = step < s->fed ? step : s->fed;
-
-        s->fed -= d;
-        s->encoder -= (uint32_t)(d + 0.5);
-        if (s->fed > 0) {
-            return;
-        }
-        if (s->action == OAMS_ST_UNLOADING) {
-            s->loaded = -1;
-            s->out_clicks = 0;
-            ks_oams_finish(k, OAMS_OK, 0);
-        } else {
-            ks_oams_finish(k, s->result, s->value);
+        if (s->fil.out < 0 || s->fil.out != s->op_bay) {
+            /* back behind the hub: parked in its bay */
+            if (s->action == OAMS_ST_UNLOADING) {
+                s->loaded = -1;
+                ks_oams_finish(k, OAMS_OK, 0);
+            } else {
+                ks_oams_finish(k, s->result, s->value);
+            }
+        } else if (still > OAMS_STALL_MS * ms) {
+            /* the extruder's gears (or a jam) hold it */
+            if (s->action == OAMS_ST_UNLOADING) {
+                ks_oams_finish(k, OAMS_TIMEOUT, OAMS_R_RETRACT_TIMEOUT);
+            } else {
+                ks_oams_finish(k, s->result, s->value);
+            }
         }
         return;
     }
-    s->fed += step;
-    s->encoder += (uint32_t)(step + 0.5);
-    if (s->fed > s->limit + OAMS_OVERRUN_MM * OAMS_CLICKS_PER_MM) {
+    if (ks_oams_fed(s) > s->limit + OAMS_OVERRUN_MM * OAMS_CLICKS_PER_MM) {
         /* the bridge's rule: past the path's length by 200 mm without the arrival - stopped and pulled back to park */
-        s->result = OAMS_TIMEOUT;
-        s->value = OAMS_R_FEED_OVERRUN;
-        s->rewinding = true;
+        ks_oams_rewind(s, OAMS_TIMEOUT, OAMS_R_FEED_OVERRUN);
+    } else if (s->hold_at && k->now > s->hold_at && k->now - s->hold_at > OAMS_ARRIVAL_WAIT_MS * ms) {
+        ks_oams_rewind(s, OAMS_TIMEOUT, OAMS_R_ARRIVAL_ACK_TIMEOUT);
+    } else if (!s->hold_at && still > OAMS_STALL_MS * ms) {
+        ks_oams_rewind(s, OAMS_TIMEOUT, OAMS_R_FEED_STALLED);
+        s->motion_fault = OAMS_F_LANE_OBSTRUCTED;
     }
 }
 
-static void ks_oams_dryer_tick(KSim *k)
+/* water in saturated air at `c` degrees, g/m3 (Magnus) */
+static double ks_oams_ah_sat(double c)
 {
-    KsOams *s = KS_OAMS(k);
+    return 216.7 * 6.112 * exp(17.62 * c / (243.12 + c)) / (273.15 + c);
+}
 
+static double ks_oams_rh(const KsOams *s)
+{
+    double rh = 100 * s->ah / ks_oams_ah_sat(s->chamber_c);
+
+    return rh < 0 ? 0 : rh > 100 ? 100 : rh;
+}
+
+#define OAMS_HEAT_RISE      70.0            /* chosen: degrees above the room at full power */
+#define OAMS_HEAT_TAU       300.0           /* chosen: s, the chamber's time constant */
+#define OAMS_DRY_FLOOR      2.0             /* chosen: g/m3 the air inside tends to with the vents open */
+#define OAMS_DRY_TAU        900.0           /* chosen: s, ... how fast */
+#define OAMS_SEEP_TAU       10800.0         /* chosen: s, the room's moisture back in after a dry */
+#define OAMS_ROOM_TAU       600.0           /* chosen: s, the inside following the room otherwise */
+
+/*
+ * The air inside the unit over `dt` s: the dryer's heater, chamber, vents and humidity, and its states
+ * (preheat until near the target, then the timed dry, then hold or the sealed cooldown).
+ */
+static void ks_oams_air(KsOams *s, double dt)
+{
+    double target = s->dryer_target / 100.0, room_ah = s->room_rh / 100 * ks_oams_ah_sat(s->room_c), goal, tau;
+    bool on;
+
+    if (!ks_oams_dryer(s)) {
+        s->chamber_c += dt / OAMS_ROOM_TAU * (s->room_c - s->chamber_c);
+        s->ah += dt / OAMS_ROOM_TAU * (room_ah - s->ah);
+        return;
+    }
+    on = s->dryer_state == OAMS_D_PREHEAT || s->dryer_state == OAMS_D_TIMED || s->dryer_state == OAMS_D_HOLD;
+    if (on && (s->heater_hot || s->fan_stalled)) {
+        s->dryer_fault = s->heater_hot ? OAMS_F_HEATER_OVERTEMP : OAMS_F_FAN_STALLED;
+        s->dryer_state = OAMS_D_FAULT;
+        on = false;
+    }
+    if (on && s->door_closed) {
+        double p = (target - s->room_c) / OAMS_HEAT_RISE + (target - s->chamber_c) / 3;
+
+        s->heater_p = p < 0 ? 0 : p > 1 ? 1 : p;
+    } else {
+        s->heater_p = 0;
+    }
+    s->chamber_c += dt / OAMS_HEAT_TAU * (s->room_c + OAMS_HEAT_RISE * s->heater_p - s->chamber_c);
+    s->heater_c = s->heater_hot ? 135 : s->chamber_c + 45 * s->heater_p;
+    s->vent = on && s->dryer_state != OAMS_D_PREHEAT && s->chamber_c >= target - 3 ? 2 : 1;
+    if (on && s->vent == 2) {
+        goal = OAMS_DRY_FLOOR;
+        tau = OAMS_DRY_TAU;
+        s->dried = true;
+    } else if (on || s->dryer_state == OAMS_D_COOLDOWN || s->dried) {
+        goal = room_ah;                 /* sealed: the room's moisture seeps back in */
+        tau = OAMS_SEEP_TAU;
+    } else {
+        goal = room_ah;
+        tau = OAMS_ROOM_TAU;
+    }
+    s->ah += dt / tau * (goal - s->ah);
+    if (s->dried && !on && fabs(s->ah - room_ah) < 0.1) {
+        s->dried = false;
+    }
     switch (s->dryer_state) {
     case OAMS_D_PREHEAT:
-        s->dryer_state = OAMS_D_TIMED;
+        if (s->chamber_c >= target - 2) {
+            s->dryer_state = OAMS_D_TIMED;
+        }
         break;
     case OAMS_D_TIMED:
-        if (s->dryer_left_s) {
-            s->dryer_left_s--;
-        }
+        s->dryer_left_s = s->dryer_left_s > dt ? s->dryer_left_s - (uint32_t)dt : 0;
         if (!s->dryer_left_s) {
             s->dryer_state = s->dryer_hold ? OAMS_D_HOLD : OAMS_D_COOLDOWN;
         }
         break;
     case OAMS_D_COOLDOWN:
-        s->dryer_state = OAMS_D_OFF;
+        if (s->chamber_c < s->room_c + 5) {
+            s->dryer_state = OAMS_D_OFF;
+        }
         break;
     }
 }
@@ -361,6 +494,11 @@ static void ks_oams_tick(KSim *k, KsTimer *tm)
     for (b = 0; b < s->bays; b++) {
         KsOamsBay *y = &s->bay[b];
 
+        if (s->changed >> b & 1) {
+            s->changed &= ~(1u << b);
+            ks_oams_tray_changed(k, b);
+        }
+
         if (y->reading && !--y->reading) {
             ks_oams_tray_changed(k, b);
         }
@@ -371,8 +509,8 @@ static void ks_oams_tick(KSim *k, KsTimer *tm)
             ks_oams_tray_changed(k, b);
         }
     }
-    if (s->ticks % 10 == 0 && ks_oams_dryer(s)) {
-        ks_oams_dryer_tick(k);
+    if (s->ticks % 10 == 0) {
+        ks_oams_air(s, 1);
     }
     if (k->configured && !k->shutdown) {
         if (s->ticks % 2 == 0) {
@@ -419,13 +557,17 @@ static void ks_oams_init(KSim *k)
     }
     s->loaded = -1;
     s->reachable = true;
-    s->rh_centipercent = 4000;          /* a room's air: 40 %, 22 C (chosen) */
-    s->temp_centic = 2200;
+    s->room_rh = 40;                    /* a room's air: 40 %, 22 C (chosen) */
+    s->room_c = s->chamber_c = s->heater_c = 22;
+    s->ah = s->room_rh / 100 * ks_oams_ah_sat(s->room_c);
+    s->vent = 1;
     s->door_closed = true;
     s->fps = 0.5f;                      /* the buffer at rest */
     for (b = 0; b < 4; b++) {
         s->bay[b].percent = 100;
+        s->bay[b].total_mm = s->bay[b].left_mm = OAMS_SPOOL_MM;
     }
+    s->fil.out = -1;
     s->tick.fn = ks_oams_tick;
 }
 
@@ -518,6 +660,8 @@ static void ks_oams_begin(KSim *k, int action, int bay, int gen, uint32_t clicks
         ks_oams_status(k, action, OAMS_ERR, OAMS_R_NONE, gen);
     } else if (s->loaded >= 0) {
         ks_oams_status(k, action, action == OAMS_ST_CALIBRATING ? OAMS_BUSY : OAMS_ALREADY, OAMS_R_NONE, gen);
+    } else if (s->fil.out >= 0 && s->fil.out != bay) {
+        ks_oams_status(k, action, OAMS_BUSY, OAMS_R_NONE, gen);        /* another bay's filament is beyond the hub */
     } else if (!s->bay[bay].present) {
         ks_oams_status(k, action, OAMS_NO_SPOOL, OAMS_R_NO_SPOOL, gen);
     } else if (action == OAMS_ST_LOADING && !clicks) {
@@ -527,10 +671,17 @@ static void ks_oams_begin(KSim *k, int action, int bay, int gen, uint32_t clicks
         s->action = action;
         s->op_bay = bay;
         s->op_gen = gen;
-        s->fed = 0;
         s->arrived = s->rewinding = false;
         s->limit = action == OAMS_ST_CALIBRATING ? max_clicks : clicks;
         s->follower = false;
+        s->op_odo = s->odo;
+        s->moved_at = k->now;
+        s->hold_at = 0;
+        if (s->fil.out < 0) {
+            s->fil.out = bay;
+            s->fil.tip = s->fil.buf = 0;
+            s->fil.ended = false;
+        }
     }
 }
 
@@ -591,13 +742,10 @@ static void ks_oams_arrived(KSim *k, const int64_t *a, const uint8_t *data, int 
     }
     if (s->action == OAMS_ST_LOADING) {
         s->loaded = s->op_bay;
-        s->out_clicks = s->fed;
         s->follower = true;             /* the AMS follows the extruder from here */
-        ks_oams_finish(k, OAMS_OK, (uint32_t)(s->fed + 0.5));
+        ks_oams_finish(k, OAMS_OK, (uint32_t)(ks_oams_fed(s) + 0.5));
     } else {
-        s->result = OAMS_OK;
-        s->value = (uint32_t)(s->fed + 0.5);
-        s->rewinding = true;
+        ks_oams_rewind(s, OAMS_OK, (uint32_t)(ks_oams_fed(s) + 0.5));
     }
 }
 
@@ -616,7 +764,8 @@ static void ks_oams_unload_with(KSim *k, int gen)
         s->action = OAMS_ST_UNLOADING;
         s->op_bay = s->loaded;
         s->op_gen = gen;
-        s->fed = s->out_clicks;
+        s->op_odo = s->odo;
+        s->moved_at = k->now;
         s->follower = false;
     }
 }
@@ -643,9 +792,7 @@ static void ks_oams_cancel(KSim *k, const int64_t *a, const uint8_t *data, int d
 
     ks_oams_sync(k);
     if (s->op && !s->rewinding && s->action != OAMS_ST_UNLOADING) {
-        s->result = OAMS_CANCELLED;
-        s->value = OAMS_R_NONE;
-        s->rewinding = true;
+        ks_oams_rewind(s, OAMS_CANCELLED, OAMS_R_NONE);
     } else if (!s->op) {
         ks_oams_status(k, OAMS_ST_LOADING, OAMS_CANCELLED, OAMS_R_NONE, -1);
     }
@@ -702,7 +849,7 @@ static int ks_oams_motion_state(const KsOams *s)
 static void ks_oams_board_status(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsOams *s = KS_OAMS(k);
-    bool here = s->bay[0].present, hub = s->loaded == 0 || (s->op && s->op_bay == 0);
+    bool here = s->bay[0].present, hub = s->fil.out == 0 && s->fil.tip > 0;
 
     KS_SEND(k, KR_OAMS_BOARD, here ? 3100 : 1200, here, hub ? 3000 : 1100, hub, s->door_closed ? 3200 : 900, s->door_closed,
             (int32_t)s->encoder, (int32_t)(s->fps * 1000), 0, 0, 0, 1);
@@ -721,18 +868,19 @@ static void ks_oams_domain_status(KSim *k, const int64_t *a, const uint8_t *data
 static void ks_oams_dryer_status(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsOams *s = KS_OAMS(k);
-    bool on = s->dryer_state != OAMS_D_OFF;
+    bool fan = s->dryer_state != OAMS_D_OFF && s->dryer_state != OAMS_D_FAULT;
+    int rpm = fan && !s->fan_stalled ? 2400 : 0;
 
-    /* (no heat yet: the chamber at the room's temperature) */
-    KS_SEND(k, KR_OAMS_DRYER, s->dryer_state, s->dryer_fault, s->dryer_target, (int16_t)s->temp_centic, (int16_t)s->temp_centic,
-            (uint32_t)(s->rh_centipercent * 2), s->dryer_left_s, 0, on ? 300 : 0, on ? 2400 : 0, on ? 300 : 0, 1, 0, s->door_closed);
+    KS_SEND(k, KR_OAMS_DRYER, s->dryer_state, s->dryer_fault, s->dryer_target, (int16_t)lround(s->heater_c * 100),
+            (int16_t)lround(s->chamber_c * 100), (uint32_t)lround(s->ah * 1000), s->dryer_left_s, (int)lround(s->heater_p * 1000),
+            fan ? 600 : 0, rpm, fan ? 600 : 0, s->vent, 0, s->door_closed);
 }
 
 static void ks_oams_environment(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsOams *s = KS_OAMS(k);
 
-    KS_SEND(k, KR_OAMS_ENV, s->rh_centipercent, s->temp_centic, 1);
+    KS_SEND(k, KR_OAMS_ENV, (int)lround(ks_oams_rh(s) * 100), (int16_t)lround(s->chamber_c * 100), 1);
 }
 
 static uint32_t ks_oams_le32(const uint8_t *p)
@@ -859,6 +1007,7 @@ static void ks_oams_dryer_start_with(KSim *k, uint32_t target, uint32_t duration
         s->dryer_target = target < lo ? lo : target > hi ? hi : target;
         s->dryer_left_s = duration;
         s->dryer_hold = hold;
+        s->rotate = rotate;
         s->dryer_state = OAMS_D_PREHEAT;
     }
     KS_SEND(k, KR_OAMS_DRYER_RESULT, r);
@@ -891,7 +1040,7 @@ static void ks_oams_vent_tuning(KSim *k, const int64_t *a, const uint8_t *data, 
     KS_SEND(k, KR_OAMS_DRYER_RESULT, ks_oams_dryer(KS_OAMS(k)) ? OAMS_REQ_OK : OAMS_REQ_UNAVAILABLE);
 }
 
-/* not a force-clear: a fault whose cause is still there stays (C1 6.3); none is ever caused yet but the host's loss */
+/* not a force-clear: a fault whose cause is still there stays (C1 6.3) */
 static void ks_oams_clear_fault(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsOams *s = KS_OAMS(k);
@@ -901,7 +1050,13 @@ static void ks_oams_clear_fault(KSim *k, const int64_t *a, const uint8_t *data, 
         KS_SEND(k, KR_OAMS_DRYER_RESULT, OAMS_REQ_FAULTED);
         return;
     }
-    s->motion_fault = s->dryer_fault = 0;
+    s->motion_fault = 0;
+    if (!s->heater_hot && !s->fan_stalled) {
+        s->dryer_fault = 0;
+        if (s->dryer_state == OAMS_D_FAULT) {
+            s->dryer_state = OAMS_D_OFF;
+        }
+    }
     if (s->system_fault != OAMS_F_HOST_LOST) {
         s->system_fault = 0;
     }
@@ -960,13 +1115,22 @@ static void ks_oams_set_identity(KSim *k, const uint8_t identity[12])
     memcpy(KS_OAMS(k)->identity, identity, 12);
 }
 
-/* the AMS's link to the bridge (C1 7.2, AMS_CAP_LINK_STATUS): pushed on every change */
-static void __attribute__((unused)) ks_oams_set_link(KSim *k, bool reachable)
+/*
+ * The AMS's link to the bridge (C1 7.2, AMS_CAP_LINK_STATUS): pushed on every change.  Unreachable, its
+ * operation in flight fails (UNIT_SILENT) and the follower stops.
+ */
+static void ks_oams_set_link(KSim *k, bool reachable)
 {
     KsOams *s = KS_OAMS(k);
 
     if (s->reachable != reachable) {
         s->reachable = reachable;
+        if (!reachable) {
+            s->follower = false;
+            if (s->op) {
+                ks_oams_finish(k, OAMS_ERR, OAMS_R_UNIT_SILENT);
+            }
+        }
         if (k->configured && !k->shutdown) {
             KS_SEND(k, KR_OAMS_LINK, reachable);
         }
@@ -993,14 +1157,126 @@ static void ks_oams_set_bay(KSim *k, int b, bool present, int tag, const KsOamsT
     y->tag = tag;
     if (spool) {
         y->spool = *spool;
+        y->left_mm = y->total_mm * percent / 100;
     }
     y->percent = percent;
+    if (!present && s->fil.out == b && !s->fil.ended && s->fp) {
+        if (s->fil.tip < fp_tube(s->fp, &s->fil) - s->fp->joint) {
+            s->fil.out = -1;            /* pulled out with it: it was not far in the tube */
+            s->fil.tip = 0;
+        } else {
+            fp_ends(s->fp, &s->fil);    /* the rest stays in the tube, as a cut-off piece */
+        }
+    }
     if (present && (!was || y->state != OAMS_T_READING)) {
         y->reading = OAMS_READ_TICKS;   /* the AMS turns the spool past its reader */
     } else if (!present) {
         y->reading = 0;
     }
     ks_oams_tray_changed(k, b);
+}
+
+/* the person's amsNx=empty: the spool runs out now; its end is released where the filament is */
+static void ks_oams_run_out(KSim *k, int b)
+{
+    KsOams *s = KS_OAMS(k);
+
+    if (b < 0 || b >= s->bays || !s->bay[b].present) {
+        return;
+    }
+    s->bay[b].left_mm = 0;
+    s->bay[b].percent = 0;
+    s->bay[b].present = false;
+    s->bay[b].reading = 0;
+    if (s->fil.out == b && s->fp) {
+        fp_ends(s->fp, &s->fil);
+    }
+    ks_oams_tray_changed(k, b);
+}
+
+/*
+ * What the hub's motor does now, mm/s (< 0 pulls back): a load at full speed until Bambu's buffer starts
+ * to compress, then slowly, standing once it is nearly full (waiting for the host's arrival); a rewind or
+ * an unload pulls back; the follower feeds what keeps the buffer near its middle.
+ */
+static double ks_oams_drive(KsOams *s, uint64_t now)
+{
+    if (s->fil.out < 0 || (s->fil.ended && s->fil.tail >= 0)) {
+        s->hold_at = 0;
+        return 0;
+    }
+    if (s->op && (s->rewinding || s->action == OAMS_ST_UNLOADING)) {
+        return -OAMS_RETRACT_MM_S;
+    }
+    if (s->op) {
+        bool through = fp_through_xbuf(s->fp, &s->fil);     /* (the buffer's reading is this filament's only once it is in it) */
+
+        if (through && s->fps >= OAMS_HOLD_FPS) {
+            if (!s->hold_at) {
+                s->hold_at = now ? now : 1;
+            }
+            return 0;
+        }
+        s->hold_at = 0;
+        return through && s->fps > OAMS_SLOW_FPS ? OAMS_SLOW_MM_S : OAMS_FEED_MM_S;
+    }
+    if (s->follower && s->loaded == s->fil.out && s->fps < OAMS_FOLLOW_FPS) {
+        double v = (OAMS_FOLLOW_FPS - s->fps) * OAMS_FOLLOW_GAIN;
+
+        return v < OAMS_FEED_MM_S ? v : OAMS_FEED_MM_S;
+    }
+    return 0;
+}
+
+/*
+ * The AMS's filament for `dt` s while the head's extruder turns by `de` mm (the bridge steps every unit of
+ * its path together, in short slices: cortex_bridge.c.inc cb_world()), at `clock` (the unit's).  The
+ * odometer and the spool count what left the AMS; a spool whose end goes through the bay's inlet has run
+ * out (its sensor clears).  Without power (`powered` false) the motors stand; the extruder still moves
+ * what is in its gears.
+ */
+static void ks_oams_step(KSim *k, uint64_t clock, double dt, double de, bool powered)
+{
+    KsOams *s = KS_OAMS(k);
+    FpFil *f = &s->fil;
+    double v, feed, moved;
+    bool jam;
+    int b = f->out;
+
+    if (!s->fp || b < 0) {
+        s->motor = 0;
+        return;
+    }
+    v = powered && !k->shutdown ? ks_oams_drive(s, clock) : 0;
+    s->motor = v;
+    f->hub = v > 0 ? 1 : v < 0 ? -1 : 0;
+    jam = !f->ended && s->bay[b].jam;
+    feed = jam || (f->ended && f->tail >= 0) ? 0 : v * dt;
+    moved = fp_move(s->fp, f, feed, de, jam, s->bay[b].clog ? fp_tube(s->fp, f) - s->fp->xbuf_at + 10 : 1e9);
+    if (moved > 1e-6 || moved < -1e-6) {
+        KsOamsBay *y = &s->bay[b];
+
+        s->odo += moved;
+        s->encoder = (uint32_t)(int64_t)(s->odo * OAMS_CLICKS_PER_MM);
+        s->moved_at = clock;
+        y->left_mm -= moved;
+        if (y->left_mm > y->total_mm) {
+            y->left_mm = y->total_mm;
+        }
+        y->percent = (int)(y->left_mm * 100 / y->total_mm + 0.99);
+        if (y->left_mm <= 0 && y->present && moved > 0) {
+            y->left_mm = 0;
+            y->percent = 0;
+            y->present = false;                 /* the spool's end has gone through the bay's inlet */
+            s->changed |= 1u << b;
+            fp_ends(s->fp, f);
+        }
+    } else if (!f->hub) {
+        s->moved_at = clock;                    /* (a motor that stands is not stalling; one that turns and moves nothing is) */
+    }
+    if (fp_detach(s->fp, f)) {
+        s->follower = false;                    /* its tail is past the hub: nothing of it to follow */
+    }
 }
 
 /* ---- the dictionary: our own (no firmware file), with what C1 says a bridge's unit publishes ---- */

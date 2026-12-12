@@ -50,8 +50,11 @@ pub fn description(m: &Machine) -> Option<Value> {
     let mut said = None;
     let mut name = "K1 Series CFS Upgrade Kit".to_string();
     if let Some(l) = lever {
-        let mut c =
-            json!({"axis": "y", "dir": "+", "x": par(l, "x"), "touch": par(l, "touch"), "home": par(l, "home"), "end": par(l, "end")});
+        // struck along +y (the K1 kit's), -y, +x or -x; its window across that axis
+        let along = par(l, "struck_along").as_str().unwrap_or("+y").to_string();
+        let (dir, axis) = along.split_at(1);
+        let window = if axis == "x" { par(l, "y") } else { par(l, "x") };
+        let mut c = json!({"axis": axis, "dir": dir, "x": window, "touch": par(l, "touch"), "home": par(l, "home"), "end": par(l, "end")});
         if let Some(sw) = m.parts.iter().find(|p| p.rule == "cut-switch") {
             if let Some(mut pin) = pin_of(sw, "signal") {
                 pin["closed_at"] = json!("home");

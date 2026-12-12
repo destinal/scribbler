@@ -4,35 +4,40 @@
   "rev": 1,
   "kind": "filament",
   "name": "Filament cutter lever (struck by the tool head)",
-  "about": "A cutter lever on the tool head that the head strikes against a pin on the frame (the K1 Series CFS Upgrade Kit's): touched from `touch` along its axis, its switch (a filament/cutter-switch part) closed from `home` on - a cut - and broken if pushed beyond `end`. Only within its window across the gantry (`x`). No signal of its own: the switch beside it is a part of its own.",
+  "about": "A cutter lever on the tool head that the head strikes against a pin on the frame (the K1 Series CFS Upgrade Kit's, and the cutter OpenAMS needs on a generic head): touched from `touch` along the axis it is struck along, its switch (a filament/cutter-switch part) closed from `home` on - a cut - and broken if pushed beyond `end`. Only within its window across that axis (`x` for a lever struck along Y, `y` for one struck along X). No signal of its own: the switch beside it is a part of its own.",
   "netlist": {
     "rule": "struck-lever",
     "kit_name": "K1 Series CFS Upgrade Kit",
     "params": {
       "struck_along": {
         "default": "+y",
-        "values": ["+y"],
-        "about": "which way the head moves to strike it (today's runtime knows +Y)"
+        "values": ["+y", "-y", "+x", "-x"],
+        "about": "which way the head moves to strike it: +y (the K1 kit's), -y, +x or -x (OpenAMS's sample: -x)"
       },
       "x": {
         "default": [36, 48],
         "unit": "mm",
-        "about": "the lever's window across the gantry: from, to"
+        "about": "the lever's window across the gantry, for a lever struck along Y: from, to"
+      },
+      "y": {
+        "default": [0, 0],
+        "unit": "mm",
+        "about": "the lever's window, for a lever struck along X: from, to (Y)"
       },
       "touch": {
         "default": 218.5,
         "unit": "mm",
-        "about": "Y at which the lever meets the pin"
+        "about": "where along the axis it is struck along the lever meets the pin"
       },
       "home": {
         "default": 224.0,
         "unit": "mm",
-        "about": "Y from which its switch is closed (a cut)"
+        "about": "from where along that axis its switch is closed (a cut)"
       },
       "end": {
         "default": 225.6,
         "unit": "mm",
-        "about": "Y beyond which the lever would break (0: no end)"
+        "about": "beyond where along that axis the lever would break (0: no end)"
       }
     }
   },

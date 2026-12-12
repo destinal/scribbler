@@ -48,7 +48,8 @@
  * - Four slots.  A slot has a spool or not (the switch at its inlet), the spool a tag or not
  *   (40 characters as the box reads them: date 5, supplier 4, batch 2, material 6, colour
  *   "0RRGGBB", length in metres 4, number 6, reserve 6), an amount left.
- * - One filament path out of the box.  The filament of one slot at a time is beyond the hub;
+ * - One filament path out of the box (filament_path.c.inc, shared with the OpenAMS model: the
+ *   motion below is its fp_move()).  The filament of one slot at a time is beyond the hub;
  *   its front end is `tip` mm past the hub's light barrier.  Along the way to the nozzle:
  *   the tube, the tool head's filament switch (at `tube`), the extruder's gears, the cutter.
  *   The hub's motor pushes or pulls it; past the gears the extruder moves it.  Between the
@@ -131,6 +132,7 @@
 #include "qemu/osdep.h"
 #endif
 #include "creality_cfs.h"
+#include "filament_path.c.inc"
 
 #define MS              1000000ll
 #define CFS_BUFFER      30.0            /* mm of slack between "empty" and "full" (chosen; the printer's buffer_empty_len is 30) */
@@ -194,21 +196,13 @@ typedef struct CfsBox {
     uint32_t random;
     int temp, humidity;
     CfsSlot slot[4];
-    /* the path */
-    int out;                    /* the slot whose filament is beyond the hub; -1: none */
-    double tip, buf, wheel;
     /*
-     * Its spool has ended (run out, or taken out with the filament far in the tube): the
-     * filament's other end is `tail` mm past the hub (negative: still in the box).  Once the
-     * tail is past the hub its motor has nothing to move; past the head's switch the switch
-     * is clear; past the gears the rest is the hot end's and the path is free.
+     * The path (filament_path.c.inc): the slot whose filament is beyond the hub (f.out, -1 none), its front
+     * end, the box's buffer, the tail of a spool that has ended, the head its outlet goes to (the
+     * description's "feed"; 0 without) and its own tube (0: the boxes' `tube`), the hub's motor.
      */
-    bool ended;
-    double tail;
-    /* where its outlet goes: one of the printer's heads (the description's "feed"; 0 without), its own tube (0: the boxes' `tube`) */
-    int path;
-    double tube;
-    int hub;                    /* the hub's motor: 1 pushes, -1 pulls, 0 stands */
+    FpFil f;
+    double wheel;
     bool hub_by_hand;           /* ... by command 07 */
     int64_t moved_at;           /* when the measuring wheel last turned */
     /* the program's state */
@@ -229,15 +223,14 @@ typedef struct CfsBox {
 struct Cfs {
     int nbox;
     CfsBox box[CFS_BOXES_MAX];
-    double tube, speed;
+    FpPaths fp;                 /* the path: lengths, the buffers of the user's in the heads' tubes ("xbuf"), the joint */
+    double speed;
     double module_at;           /* the kit: from the hub to the cutter module's light barrier, mm ("module") */
     int64_t now;
     /* for each path (a head the boxes feed): its extruder, the cuts there; told by the machine */
     double e_mm[CFS_PATHS], e_seen[CFS_PATHS];
     uint32_t cuts[CFS_PATHS], cuts_seen[CFS_PATHS];
     bool machine[CFS_PATHS];    /* the machine has said where that extruder is */
-    /* for each path, a buffer of the user's in its tube ("xbuf"): its travel (0: none) and how far it is compressed */
-    double xtravel[CFS_PATHS], xslack[CFS_PATHS];
     int64_t selfstart;          /* ns: a box's loader starts the program by itself this long after power-on or a reset
                                    ("selfstart SECONDS"; the K1 CFS kit, whose host - AFC - never speaks to a loader); 0: never */
     CfsReply *out;              /* where answers go while a call runs */
@@ -284,7 +277,15 @@ Cfs *cfs_new(void)
 {
     Cfs *c = calloc(1, sizeof(*c));
 
-    c->tube = 1100;
+    c->fp.tube = 1100;
+    c->fp.buffer = CFS_BUFFER;
+    c->fp.gears = CFS_GEARS;
+    c->fp.cutter = CFS_GEARS + CFS_CUTTER;
+    c->fp.nozzle = CFS_GEARS + CFS_CUTTER + CFS_NOZZLE;
+    c->fp.joint = CFS_JOINT;
+    c->fp.inlet = CFS_INLET;
+    c->fp.xbuf_at = CFS_XBUF_AT;
+    fp_init(&c->fp);
     c->speed = 100;
     return c;
 }
@@ -343,7 +344,8 @@ bool cfs_describe(Cfs *c, const char *line)
         box->kit = !strncmp(b, "cfsc", 4);
         box->cut_len = 35;
         box->addr = box->lite ? 0x31 : 0xfe;
-        box->out = -1;
+        box->f.out = -1;
+        fp_add(&c->fp, &box->f, c->nbox);
         box->temp = 25;
         box->humidity = 35;
         box->preload_on = true;
@@ -386,10 +388,10 @@ bool cfs_describe(Cfs *c, const char *line)
         CfsBox *box = &c->box[n - 1];
 
         if (box->slot[a[0] - 'A'].present && v > 0 && w >= 0 && w <= CFS_BUFFER) {
-            box->out = a[0] - 'A';
-            box->tip = v;
-            box->buf = w;
-            box->slot[box->out].read = true;
+            box->f.out = a[0] - 'A';
+            box->f.tip = v;
+            box->f.buf = w;
+            box->slot[box->f.out].read = true;
         }
         return true;
     }
@@ -411,18 +413,18 @@ bool cfs_describe(Cfs *c, const char *line)
         return true;
     }
     if (!strcmp(word, "tube") && sscanf(line, "%*s %lf", &v) == 1 && v >= 200 && v <= 2400) {
-        c->tube = v;
+        c->fp.tube = v;
         return true;
     }
     if (!strcmp(word, "feed") && sscanf(line, "%*s %u %u %lf", &n, &x, &v) == 3 && n >= 1 && n <= (unsigned)c->nbox &&
         x < CFS_PATHS && v >= 200 && v <= 2400) {
-        c->box[n - 1].path = x;
-        c->box[n - 1].tube = v;
+        c->box[n - 1].f.path = x;
+        c->box[n - 1].f.tube = v;
         return true;
     }
     if (!strcmp(word, "xbuf") && sscanf(line, "%*s %u %lf", &x, &v) == 2 && x < CFS_PATHS && v >= 10 && v <= 200) {
-        c->xtravel[x] = v;
-        c->xslack[x] = v / 2;
+        c->fp.xtravel[x] = v;
+        c->fp.xslack[x] = v / 2;
         return true;
     }
     if (!strcmp(word, "speed") && sscanf(line, "%*s %lf", &v) == 1 && v >= 10 && v <= 400) {
@@ -437,56 +439,31 @@ bool cfs_describe(Cfs *c, const char *line)
 /* from a box's hub to the switch of the head it feeds */
 static double box_tube(const Cfs *c, const CfsBox *b)
 {
-    return b->tube > 0 ? b->tube : c->tube;
+    return fp_tube(&c->fp, &b->f);
 }
 
 /* ... to the extruder's gears */
 static double box_gears(const Cfs *c, const CfsBox *b)
 {
-    return box_tube(c, b) + CFS_GEARS;
+    return fp_gears(&c->fp, &b->f);
 }
 
-/* its spool has ended with its filament out of the box (run out, or taken away): see CfsBox.ended */
-static void box_ends(CfsBox *b)
+/* its spool has ended with its filament out of the box (run out, or taken away): see FpFil.ended */
+static void box_ends(Cfs *c, CfsBox *b)
 {
-    if (b->out >= 0 && !b->ended) {
-        b->ended = true;
-        b->tail = -CFS_INLET;
-    }
+    fp_ends(&c->fp, &b->f);
 }
 
 /* the box's filament goes through the buffer of the user's in its path's tube (none: false) */
 static bool box_through_xbuf(const Cfs *c, const CfsBox *b)
 {
-    double at = box_tube(c, b) - CFS_XBUF_AT;
-
-    return c->xtravel[b->path] > 0 && b->out >= 0 && b->tip > at && !(b->ended && b->tail > at);
-}
-
-/*
- * Slack `a` mm more (less, a < 0) between the hub and the gears: the buffer of the user's takes it
- * first where the filament goes through one, then the box's own.  What neither can take: > 0 the
- * motor pushes against full buffers (and stands), < 0 the filament is taut.
- */
-static double box_slack(Cfs *c, CfsBox *b, double a)
-{
-    double x, nb;
-
-    if (box_through_xbuf(c, b)) {
-        x = c->xslack[b->path] + a;
-        x = x < 0 ? 0 : x > c->xtravel[b->path] ? c->xtravel[b->path] : x;
-        a -= x - c->xslack[b->path];
-        c->xslack[b->path] = x;
-    }
-    nb = b->buf + a;
-    b->buf = nb < 0 ? 0 : nb > CFS_BUFFER ? CFS_BUFFER : nb;
-    return nb - b->buf;
+    return fp_through_xbuf(&c->fp, &b->f);
 }
 
 static int box_buffer(const CfsBox *b)
 {
     /* as the two switches say it: 1 full, 2 empty, 0 between */
-    return b->buf >= CFS_BUFFER - 0.01 ? 1 : b->buf <= 0.01 ? 2 : 0;
+    return b->f.buf >= CFS_BUFFER - 0.01 ? 1 : b->f.buf <= 0.01 ? 2 : 0;
 }
 
 /* the class a box answers "who is there" in, and the kind it says it is */
@@ -521,83 +498,18 @@ static uint8_t box_mode(const CfsBox *b)
  */
 static void box_move(Cfs *c, CfsBox *b, double dt, double de)
 {
-    double gears = box_gears(c, b), tip = b->tip, buf = b->buf, feed, moved, left, block;
-    double xslack = c->xslack[b->path];
-    bool jam, xthrough = box_through_xbuf(c, b);
-    int i;
+    double feed, moved;
+    bool jam;
 
-    if (b->out < 0) {
+    if (b->f.out < 0) {
         return;
     }
-    jam = !b->ended && b->slot[b->out].jam;
-    block = b->slot[b->out].clog ? b->slot[b->out].clog_at : 1e9;
+    jam = !b->f.ended && b->slot[b->f.out].jam;
     /* (a filament whose end is past the hub: its motor has nothing to move) */
-    feed = jam || (b->ended && b->tail >= 0) ? 0 : b->hub * c->speed * dt;
-    if (b->tip > gears + 1e-9 || (b->tip >= gears - 1e-9 && de > 0)) {
-        /*
-         * in the gears (past them, or at them while they turn forwards): the extruder moves it, the
-         * buffer takes the difference.  Turning backwards they push it out only to their own place:
-         * there they let go of it, and a tip that only reached the standing gears is not held.
-         */
-        double d = de < gears - b->tip ? gears - b->tip : de;
-
-        if (d > 0 && b->tip + d > block) {
-            d = block > b->tip ? block - b->tip : 0;    /* blocked beyond the gears: they slip */
-        }
-        b->tip += d;
-        /* full (> 0): the hub's motor pushes against it and stands; taut (< 0): pulled through the box, or the motor pulls and stands */
-        left = box_slack(c, b, feed - d);
-        if (left < 0 && de > 0 && jam) {
-            b->tip += left;                     /* the extruder cannot pull it out of the box: its gears slip */
-        }
-    } else if (feed >= 0) {
-        double stop = de > 0 ? 1e9 : gears;     /* the gears take it only while they turn */
-
-        for (i = 0; i < c->nbox; i++) {         /* another box's filament in the common tube: it stops at the joint */
-            const CfsBox *o = &c->box[i];
-
-            if (o != b && o->path == b->path && o->out >= 0 && o->tip > box_tube(c, o) - CFS_JOINT && b->tip <= box_tube(c, b) - CFS_JOINT) {
-                stop = box_tube(c, b) - CFS_JOINT;
-            }
-        }
-        if (block < stop) {
-            stop = block > b->tip ? block : b->tip;     /* blocked beyond the outlet: the buffer fills against it */
-        }
-        b->tip += feed;
-        if (b->tip > stop) {
-            left = b->tip - stop;
-            b->tip = stop;
-            box_slack(c, b, left);
-        }
-    } else {
-        /* pulled back by the hub: first the slack, then the filament */
-        left = box_slack(c, b, feed);
-        if (left < 0) {
-            b->tip += left;
-        }
-        if (b->tip <= 0) {
-            b->tip = 0;
-            b->out = -1;                        /* behind the hub's light barrier again: in its slot */
-            b->ended = false;
-        }
-    }
-    moved = (b->tip - tip) + (b->buf - buf) + (xthrough ? c->xslack[b->path] - xslack : 0);
-    if (xthrough && !box_through_xbuf(c, b)) {
-        c->xslack[b->path] = c->xtravel[b->path] / 2;   /* nothing through it now: it rests at the middle */
-    }
-    /* what went out of the nozzle is not in the path: the front end stays there (it left the box all the same) */
-    if (b->tip > gears + CFS_CUTTER + CFS_NOZZLE) {
-        b->tip = gears + CFS_CUTTER + CFS_NOZZLE;
-    }
-    if (b->ended) {
-        b->tail += moved;
-        if (b->tail >= gears) {
-            b->out = -1;                        /* its end is through the gears: what is left is in the hot end */
-            b->ended = false;
-        }
-    }
+    feed = jam || (b->f.ended && b->f.tail >= 0) ? 0 : b->f.hub * c->speed * dt;
+    moved = fp_move(&c->fp, &b->f, feed, de, jam, b->slot[b->f.out].clog ? b->slot[b->f.out].clog_at : 1e9);
     if (moved > 1e-6 || moved < -1e-6) {
-        CfsSlot *s = &b->slot[b->out >= 0 ? b->out : b->op.slot & 3];
+        CfsSlot *s = &b->slot[b->f.out >= 0 ? b->f.out : b->op.slot & 3];
 
         b->wheel -= moved;
         b->moved_at = c->now;
@@ -607,7 +519,7 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
             s->present = false;                 /* the spool's end has gone through the inlet */
             s->read = false;
             s->event = 2;
-            box_ends(b);
+            box_ends(c, b);
         }
     }
 }
@@ -616,7 +528,7 @@ static void op_end(CfsBox *b)
 {
     b->op.kind = OP_NONE;
     if (!b->hub_by_hand) {
-        b->hub = 0;
+        b->f.hub = 0;
     }
 }
 
@@ -645,22 +557,22 @@ static void box_op(Cfs *c, CfsBox *b)
             if (ran < 1000 * MS) {
                 break;                          /* the slot's motor brings it to the hub (the time: chosen) */
             }
-            if (b->slot[b->op.slot].jam || !b->slot[b->op.slot].present || (b->out >= 0 && b->out != b->op.slot)) {
+            if (b->slot[b->op.slot].jam || !b->slot[b->op.slot].present || (b->f.out >= 0 && b->f.out != b->op.slot)) {
                 if (ran >= 3000 * MS) {
                     op_end(b);
                     cfs_say(c, b->addr, 0x05, b->op.cmd, &(uint8_t){ box_mode(b) }, 1, 0);  /* blocked at the hub */
                 }
                 break;
             }
-            if (b->out < 0) {
-                b->out = b->op.slot;
-                b->tip = 0;
-                b->buf = 0;
-                b->ended = false;
+            if (b->f.out < 0) {
+                b->f.out = b->op.slot;
+                b->f.tip = 0;
+                b->f.buf = 0;
+                b->f.ended = false;
             }
             b->op.phase = 1;
             b->op.until = c->now + 3200 * MS;   /* "runs the hub motor about 3.2 s" */
-            b->hub = 1;
+            b->f.hub = 1;
         } else if (c->now >= b->op.until) {
             op_end(b);
             mode = box_mode(b);
@@ -668,28 +580,28 @@ static void box_op(Cfs *c, CfsBox *b)
         }
         break;
     case OP_FEED:
-        b->hub = 1;
+        b->f.hub = 1;
         if (still >= 500 * MS || fed > CFS_FEED_MAX || ran >= 25000 * MS) {
             b->feed_result = fed > CFS_FEED_MAX ? 0x0b : ran >= 25000 * MS ? 0x0a : 0x0c;
             op_end(b);
         }
         break;
     case OP_FEED_STOP:
-        b->hub = 1;
+        b->f.hub = 1;
         if (still >= 500 * MS || ran >= 25000 * MS) {
             op_end(b);
             cfs_say(c, b->addr, 0, b->op.cmd, NULL, 0, 0);
         }
         break;
     case OP_BUFFER:
-        b->hub = 1;
+        b->f.hub = 1;
         if (box_buffer(b) == 1 || ran >= 3000 * MS) {
             op_end(b);
             cfs_say(c, b->addr, box_buffer(b) == 1 ? 0 : 0x0d, b->op.cmd, NULL, 0, 0);
         }
         break;
     case OP_FEED_MM:
-        b->hub = 1;
+        b->f.hub = 1;
         if (fed >= b->op.mm || still >= 1000 * MS || ran >= 10000 * MS) {
             op_end(b);
             if (b->op.cmd == 0x10) {            /* command 12 was answered when it began */
@@ -698,17 +610,17 @@ static void box_op(Cfs *c, CfsBox *b)
         }
         break;
     case OP_PULL_BUFFER:
-        b->hub = -1;
+        b->f.hub = -1;
         if (box_buffer(b) == 2 || ran >= 5000 * MS) {
             op_end(b);
             cfs_say(c, b->addr, box_buffer(b) == 2 ? 0 : 0x13, b->op.cmd, NULL, 0, 0);
         }
         break;
     case OP_PULL_SLOT:
-        b->hub = -1;
-        if (b->out < 0 || still >= 3000 * MS || ran >= 60000 * MS) {
+        b->f.hub = -1;
+        if (b->f.out < 0 || still >= 3000 * MS || ran >= 60000 * MS) {
             op_end(b);
-            cfs_say(c, b->addr, b->out < 0 ? 0 : 0x14, b->op.cmd, NULL, 0, 0);  /* 14: "pull back hub PE timeout" */
+            cfs_say(c, b->addr, b->f.out < 0 ? 0 : 0x14, b->op.cmd, NULL, 0, 0);  /* 14: "pull back hub PE timeout" */
         }
         break;
     case OP_PRELOAD:
@@ -723,17 +635,17 @@ static void box_op(Cfs *c, CfsBox *b)
         }
         break;
     case OP_PULL_TO:
-        b->hub = -1;
-        if (b->out < 0 || b->tip <= b->op.mm || still >= 3000 * MS || ran >= 30000 * MS) {
+        b->f.hub = -1;
+        if (b->f.out < 0 || b->f.tip <= b->op.mm || still >= 3000 * MS || ran >= 30000 * MS) {
             op_end(b);
-            cfs_say(c, b->addr, b->out < 0 || b->tip <= b->op.mm + 1 ? 0 : 0x14, b->op.cmd, NULL, 0, 0);
+            cfs_say(c, b->addr, b->f.out < 0 || b->f.tip <= b->op.mm + 1 ? 0 : 0x14, b->op.cmd, NULL, 0, 0);
         }
         break;
     case OP_PUSH_TO:
-        b->hub = 1;
-        if (b->out < 0 || b->tip >= b->op.mm || still >= 3000 * MS || ran >= 30000 * MS) {
+        b->f.hub = 1;
+        if (b->f.out < 0 || b->f.tip >= b->op.mm || still >= 3000 * MS || ran >= 30000 * MS) {
             op_end(b);
-            cfs_say(c, b->addr, b->out >= 0 && b->tip >= b->op.mm - 1 ? 0 : 0x0e, b->op.cmd, NULL, 0, 0);
+            cfs_say(c, b->addr, b->f.out >= 0 && b->f.tip >= b->op.mm - 1 ? 0 : 0x0e, b->op.cmd, NULL, 0, 0);
         }
         break;
     case OP_INSERT:
@@ -759,7 +671,7 @@ static int box_to_preload(const CfsBox *b)
 {
     int i;
 
-    if (b->loader || b->off || !b->preload_on || b->printing || b->out >= 0 || b->op.kind != OP_NONE) {
+    if (b->loader || b->off || !b->preload_on || b->printing || b->f.out >= 0 || b->op.kind != OP_NONE) {
         return -1;
     }
     for (i = 0; i < 4; i++) {
@@ -777,8 +689,8 @@ int cfs_at_head(const Cfs *c, int path)
     for (i = 0; i < c->nbox; i++) {
         const CfsBox *b = &c->box[i];
 
-        if (b->path == path && b->out >= 0 && b->tip >= box_tube(c, b) - 1e-9 && !(b->ended && b->tail >= box_tube(c, b))) {
-            return 1 + 4 * i + b->out;
+        if (b->f.path == path && fp_at_head(&c->fp, &b->f)) {
+            return 1 + 4 * i + b->f.out;
         }
     }
     return 0;
@@ -793,12 +705,12 @@ double cfs_xbuf(const Cfs *c, int path)
 {
     int i;
 
-    if (path < 0 || path >= CFS_PATHS || c->xtravel[path] <= 0) {
+    if (path < 0 || path >= CFS_PATHS || c->fp.xtravel[path] <= 0) {
         return -1;
     }
     for (i = 0; i < c->nbox; i++) {
-        if (c->box[i].path == path && box_through_xbuf(c, &c->box[i])) {
-            return c->xslack[path];
+        if (c->box[i].f.path == path && box_through_xbuf(c, &c->box[i])) {
+            return c->fp.xslack[path];
         }
     }
     return -1;
@@ -810,7 +722,7 @@ unsigned cfs_paths(const Cfs *c)
     int i;
 
     for (i = 0; i < c->nbox; i++) {
-        bits |= 1u << c->box[i].path;
+        bits |= 1u << c->box[i].f.path;
     }
     return bits;
 }
@@ -863,7 +775,7 @@ static void cfs_advance(Cfs *c, int64_t now)
             b->addr = b->lite ? 0x31 : 0xfe;
             b->sync = false;
             b->printing = false;
-            b->hub = 0;
+            b->f.hub = 0;
             b->hub_by_hand = false;
             b->op.kind = OP_NONE;
             b->error = 0;
@@ -883,18 +795,12 @@ static void cfs_advance(Cfs *c, int64_t now)
                 box_starts(b);
             }
         }
-        moving |= b->hub || b->op.kind != OP_NONE;
+        moving |= b->f.hub || b->op.kind != OP_NONE;
     }
     /* the cutter cuts what is under it: the front end is now at the cutter, the rest stays in the hot end */
     for (p = 0; p < CFS_PATHS; p++) {
         if (c->cuts[p] != c->cuts_seen[p]) {
-            for (i = 0; i < c->nbox; i++) {
-                CfsBox *b = &c->box[i];
-
-                if (b->path == p && b->out >= 0 && b->tip > box_gears(c, b) + CFS_CUTTER) {
-                    b->tip = box_gears(c, b) + CFS_CUTTER;
-                }
-            }
+            fp_cut(&c->fp, p);
             c->cuts_seen[p] = c->cuts[p];
         }
     }
@@ -909,16 +815,16 @@ static void cfs_advance(Cfs *c, int64_t now)
 
             if (b->loader || b->off) {
                 /* no program runs the hub; the extruder still moves what is in its gears */
-                b->hub = 0;
+                b->f.hub = 0;
             } else if (b->printing && b->op.kind == OP_NONE && !b->hub_by_hand) {
                 /* mode "print": the buffer's switches run the hub's motor - empty: push; full: stand */
-                if (box_buffer(b) == 2 && b->out >= 0) {
-                    b->hub = 1;
-                } else if (box_buffer(b) == 1 || b->out < 0) {
-                    b->hub = 0;
+                if (box_buffer(b) == 2 && b->f.out >= 0) {
+                    b->f.hub = 1;
+                } else if (box_buffer(b) == 1 || b->f.out < 0) {
+                    b->f.hub = 0;
                 }
             }
-            box_move(c, b, dt / steps, de[b->path] / steps);
+            box_move(c, b, dt / steps, de[b->f.path] / steps);
             if (!b->loader && !b->off) {
                 int slot = box_to_preload(b);
 
@@ -952,14 +858,14 @@ int64_t cfs_wake(const Cfs *c)
     for (i = 0; i < c->nbox; i++) {
         const CfsBox *b = &c->box[i];
 
-        if (b->op.kind != OP_NONE || b->hub || b->reset_at || box_to_preload(b) >= 0) {
+        if (b->op.kind != OP_NONE || b->f.hub || b->reset_at || box_to_preload(b) >= 0) {
             return 20 * MS;
         }
         if (c->selfstart && b->loader && !b->off && !b->loader_held) {
             wake = 100 * MS;                    /* its program will start by itself */
             continue;
         }
-        if (b->out >= 0) {
+        if (b->f.out >= 0) {
             wake = 50 * MS;                     /* the extruder may move it */
         }
     }
@@ -986,7 +892,7 @@ static void box_starts(CfsBox *b)
     b->loader = false;
     b->addr = b->lite ? 0x31 : 0xfe;    /* no address yet; the lite's is its own from the start */
     b->sync = false;
-    for (i = 0; i < 4 && b->out >= 0; i++) {
+    for (i = 0; i < 4 && b->f.out >= 0; i++) {
         b->slot[i].read = b->slot[i].present;
     }
 }
@@ -1087,7 +993,7 @@ static void box_state(Cfs *c, CfsBox *b)
     d[1] = b->humidity;
     d[2] = 0;                           /* an activity flag (what sets it was not read) */
     d[3] = box_mode(b);
-    d[4] = b->out >= 0 ? 1 << b->out : 0;
+    d[4] = b->f.out >= 0 ? 1 << b->f.out : 0;
     d[5] = 0;
     if (d[3] == MODE_ERROR) {
         status = b->error;
@@ -1146,7 +1052,7 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
         switch (cmd) {
         case 0x16:                      /* emergency stop */
             op_end(b);
-            b->hub = 0;
+            b->f.hub = 0;
             b->hub_by_hand = false;
             b->printing = false;
             cfs_say(c, b->addr, 0, cmd, NULL, 0, 0);
@@ -1168,21 +1074,21 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             return;
         case 0x24:                      /* stage 1: back to the module's barrier; 3: into the cutter */
         case 0x31:                      /* so many mm: 00 forward, 01 back */
-            if (len < 2 || busy || b->out < 0 || (cmd == 0x24 && data[1] != 1 && data[1] != 3)) {
-                cfs_say(c, b->addr, b->out < 0 ? 0x08 : busy ? 3 : 1, cmd, NULL, 0, 0);
+            if (len < 2 || busy || b->f.out < 0 || (cmd == 0x24 && data[1] != 1 && data[1] != 3)) {
+                cfs_say(c, b->addr, b->f.out < 0 ? 0x08 : busy ? 3 : 1, cmd, NULL, 0, 0);
                 return;
             }
             if (cmd == 0x24 && data[1] == 1) {
-                op_start(c, b, OP_PULL_TO, b->out, cmd);
+                op_start(c, b, OP_PULL_TO, b->f.out, cmd);
                 b->op.mm = cfs_module_at(c);
             } else if (cmd == 0x24) {
-                op_start(c, b, OP_PUSH_TO, b->out, cmd);
-                b->op.mm = b->tip + b->cut_len;
+                op_start(c, b, OP_PUSH_TO, b->f.out, cmd);
+                b->op.mm = b->f.tip + b->cut_len;
             } else {
-                op_start(c, b, data[0] ? OP_PULL_TO : OP_PUSH_TO, b->out, cmd);
-                b->op.mm = b->tip + (data[0] ? -1 : 1) * data[len - 1];
+                op_start(c, b, data[0] ? OP_PULL_TO : OP_PUSH_TO, b->f.out, cmd);
+                b->op.mm = b->f.tip + (data[0] ? -1 : 1) * data[len - 1];
             }
-            b->hub = b->op.kind == OP_PULL_TO ? -1 : 1;
+            b->f.hub = b->op.kind == OP_PULL_TO ? -1 : 1;
             return;                     /* answered when it is there */
         }
     }
@@ -1212,7 +1118,7 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             /* a byte a channel for its buffer (as the box's one: 1 full, 2 empty, 0 between; a channel not out: empty), after the inlets' mask */
             for (i = 0; i < 4; i++) {
                 d[0] |= b->slot[i].present << i;
-                d[1 + i] = b->out == i ? box_buffer(b) : 2;
+                d[1 + i] = b->f.out == i ? box_buffer(b) : 2;
             }
             if (answer) {
                 cfs_say(c, b->addr, 0, cmd, cmd == 0x05 ? d + 1 : d, cmd == 0x05 ? 4 : 5, 0);
@@ -1235,8 +1141,8 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             break;
         case 0x0e:
             /* the odometers: a mask, then 0 to clear or else to read - four floats, a channel each */
-            if (b->out >= 0 && b->out != b->wheel_slot) {
-                b->wheel_slot = b->out; /* (one count is kept: it is the channel's whose filament is out) */
+            if (b->f.out >= 0 && b->f.out != b->wheel_slot) {
+                b->wheel_slot = b->f.out; /* (one count is kept: it is the channel's whose filament is out) */
             }
             if (data[1] == 0) {
                 if (data[0] >> (b->wheel_slot & 3) & 1) {
@@ -1272,12 +1178,12 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             }
             if (data[1] == 3) {
                 op_start(c, b, OP_FEED, slot, cmd);
-                b->hub = 1;
+                b->f.hub = 1;
                 b->feed_result = 0;
             } else if (data[1] == 4) {
                 op_start(c, b, OP_FEED_MM, slot, cmd);
                 b->op.mm = data[2];
-                b->hub = 1;
+                b->f.hub = 1;
                 return;                 /* answered when it has gone that far */
             }
             if (answer) {
@@ -1335,7 +1241,7 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             b->printing = true;
         } else if (data[1] == 1) {
             b->printing = false;
-            b->hub = 0;
+            b->f.hub = 0;
             b->hub_by_hand = false;
         } else {
             status = 1;
@@ -1349,7 +1255,7 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
         if (data[0] > 2) {
             status = 1;
         } else if (!busy) {
-            b->hub = data[0] == 1 ? 1 : data[0] == 2 ? -1 : 0;
+            b->f.hub = data[0] == 1 ? 1 : data[0] == 2 ? -1 : 0;
             b->hub_by_hand = data[0] != 0;
             b->moved_at = c->now;
         }
@@ -1360,7 +1266,7 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             break;
         }
         for (i = 0; i < 4; i++) {
-            d[0] |= (data[0] ? b->out == i : b->slot[i].present) << i;
+            d[0] |= (data[0] ? b->f.out == i : b->slot[i].present) << i;
         }
         n = 1;
         break;
@@ -1384,7 +1290,7 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             int count = 0;
 
             for (i = 0; i < 4; i++) {
-                count += (data[0] >> i & 1) && b->slot[i].present && !b->slot[i].read && b->out != i;
+                count += (data[0] >> i & 1) && b->slot[i].present && !b->slot[i].read && b->f.out != i;
             }
             op_start(c, b, OP_PRELOAD, data[0] & 15, cmd);    /* (here the operation's "slot" is the mask) */
             b->op.until = c->now + count * 1000 * MS + 200 * MS;    /* a second a spool: chosen */
@@ -1453,26 +1359,26 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
         case 1:
         case 2:
             op_start(c, b, OP_FEED_STOP, slot, cmd);
-            b->hub = 1;
+            b->f.hub = 1;
             return;
         case 3:
             break;
         case 4:
             op_start(c, b, OP_FEED, slot, cmd);
-            b->hub = 1;
+            b->f.hub = 1;
             b->feed_result = 0;
             break;                      /* acknowledged at once */
         case 6:
             if (box_buffer(b) != 1) {
                 op_start(c, b, OP_BUFFER, slot, cmd);
-                b->hub = 1;
+                b->f.hub = 1;
                 return;
             }
             break;
         case 7:
             op_start(c, b, OP_FEED_MM, slot, cmd);
             b->op.mm = data[2];
-            b->hub = 1;
+            b->f.hub = 1;
             return;
         }
         break;
@@ -1480,28 +1386,28 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
         if (busy) {
             return;
         }
-        slot = data[0] ? slot_of(data[0]) : b->out;
+        slot = data[0] ? slot_of(data[0]) : b->f.out;
         if (data[1] > 1) {
             status = 1;
         } else if (data[1] == 0) {
-            if (box_buffer(b) != 2 && b->out >= 0) {
-                op_start(c, b, OP_PULL_BUFFER, b->out, cmd);
-                b->hub = -1;
+            if (box_buffer(b) != 2 && b->f.out >= 0) {
+                op_start(c, b, OP_PULL_BUFFER, b->f.out, cmd);
+                b->f.hub = -1;
                 return;
             }
         } else if (slot >= 0 && !b->slot[slot].present) {
             status = 0x17;              /* no filament at the slot's inlet */
-        } else if (slot >= 0 && b->out == slot) {
+        } else if (slot >= 0 && b->f.out == slot) {
             op_start(c, b, OP_PULL_SLOT, slot, cmd);
-            b->hub = -1;
+            b->f.hub = -1;
             return;
         }
         break;
     case 0x12:
-        if (!busy && b->out >= 0) {
-            op_start(c, b, OP_FEED_MM, b->out, cmd);
+        if (!busy && b->f.out >= 0) {
+            op_start(c, b, OP_FEED_MM, b->f.out, cmd);
             b->op.mm = data[3] << 8 | data[4];
-            b->hub = 1;
+            b->f.hub = 1;
         }
         break;
     case 0x13:
@@ -1509,18 +1415,18 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             return;
         }
         slot = slot_of(data[0]);
-        if (slot < 0 || !b->slot[slot].present || (b->out >= 0 && b->out != slot)) {
+        if (slot < 0 || !b->slot[slot].present || (b->f.out >= 0 && b->f.out != slot)) {
             status = slot < 0 ? 1 : 0x08;
             break;
         }
-        if (b->out < 0) {
-            b->out = slot;
-            b->tip = 0;
-            b->buf = 0;
-            b->ended = false;
+        if (b->f.out < 0) {
+            b->f.out = slot;
+            b->f.tip = 0;
+            b->f.buf = 0;
+            b->f.ended = false;
         }
         op_start(c, b, OP_FEED_STOP, slot, cmd);
-        b->hub = 1;
+        b->f.hub = 1;
         return;
     case 0x14:
         memcpy(d, b->version + 22, 3);  /* the program's three digits: shown as 1.5.2 */
@@ -1695,7 +1601,7 @@ bool cfs_box_sensors(const Cfs *c, int i, uint8_t *addr, int *temp, int *humidit
     for (k = 0; k < 4; k++) {
         *slots |= b->slot[k].present << k;
     }
-    *joint = b->out >= 0 ? 1 << b->out : 0;
+    *joint = b->f.out >= 0 ? 1 << b->f.out : 0;
     return true;
 }
 
@@ -1705,8 +1611,8 @@ void cfs_cut_at(Cfs *c, double mm)
     int i;
 
     for (i = 0; i < c->nbox; i++) {
-        if (c->box[i].out >= 0 && c->box[i].tip > mm) {
-            c->box[i].tip = mm;
+        if (c->box[i].f.out >= 0 && c->box[i].f.tip > mm) {
+            c->box[i].f.tip = mm;
         }
     }
 }
@@ -1717,7 +1623,7 @@ bool cfs_filament_at(const Cfs *c, double mm)
     int i;
 
     for (i = 0; i < c->nbox; i++) {
-        if (c->box[i].out >= 0 && c->box[i].tip >= mm) {
+        if (c->box[i].f.out >= 0 && c->box[i].f.tip >= mm) {
             return true;
         }
     }
@@ -1751,7 +1657,7 @@ bool cfs_control(Cfs *c, int64_t now, const char *word)
         b = &c->box[n - 1];
         if (!strcmp(value, "off")) {
             b->off = true;
-            b->hub = 0;
+            b->f.hub = 0;
             b->op.kind = OP_NONE;
         } else if (!strcmp(value, "on")) {
             if (b->off) {               /* power again: its boot loader */
@@ -1778,11 +1684,11 @@ bool cfs_control(Cfs *c, int64_t now, const char *word)
             s->present = false;
             s->read = false;
             s->event = 2;
-            if (b->out == letter - 'A' && b->tip < box_tube(c, b) - CFS_JOINT) {
-                b->out = -1;            /* pulled out of the box by hand with the spool (not from the printer's tube) */
-                b->ended = false;
-            } else if (b->out == letter - 'A') {
-                box_ends(b);            /* taken out, the filament cut at the box: the rest stays in the tube */
+            if (b->f.out == letter - 'A' && b->f.tip < box_tube(c, b) - CFS_JOINT) {
+                b->f.out = -1;            /* pulled out of the box by hand with the spool (not from the printer's tube) */
+                b->f.ended = false;
+            } else if (b->f.out == letter - 'A') {
+                box_ends(c, b);            /* taken out, the filament cut at the box: the rest stays in the tube */
             }
         }
     } else if (!strcmp(value, "in")) {
@@ -1801,8 +1707,8 @@ bool cfs_control(Cfs *c, int64_t now, const char *word)
             s->present = false;         /* the end of the filament has left the spool and passed the inlet */
             s->read = false;
             s->event = 2;
-            if (b->out == letter - 'A') {
-                box_ends(b);
+            if (b->f.out == letter - 'A') {
+                box_ends(c, b);
             }
         }
     } else if (!strcmp(value, "jam")) {
@@ -1811,16 +1717,16 @@ bool cfs_control(Cfs *c, int64_t now, const char *word)
         /* blocked beyond the box's outlet: just past the head's switch, or where its front end already is */
         s->clog = true;
         s->clog_at = box_tube(c, b) + CFS_CLOG;
-        if (b->out == letter - 'A' && b->tip > s->clog_at) {
-            s->clog_at = b->tip;
+        if (b->f.out == letter - 'A' && b->f.tip > s->clog_at) {
+            s->clog_at = b->f.tip;
         }
     } else if (!strcmp(value, "ok")) {
-        if (s->clog && b->out == letter - 'A' && !b->ended && b->tip < box_gears(c, b)) {
+        if (s->clog && b->f.out == letter - 'A' && !b->f.ended && b->f.tip < box_gears(c, b)) {
             /* the block goes: the buffer's slack pushes the front end on, at most to the gears (the head comment) */
-            double d = box_gears(c, b) - b->tip < b->buf ? box_gears(c, b) - b->tip : b->buf;
+            double d = box_gears(c, b) - b->f.tip < b->f.buf ? box_gears(c, b) - b->f.tip : b->f.buf;
 
-            b->tip += d;
-            b->buf -= d;
+            b->f.tip += d;
+            b->f.buf -= d;
         }
         s->jam = s->clog = false;
     } else {
@@ -1840,13 +1746,13 @@ bool cfs_save(const Cfs *c, char *out, int max)
         const CfsBox *b = &c->box[i];
 
         /* not while it feeds a print either: what is left changes all the time then */
-        if (b->hub || b->printing || (b->op.kind != OP_NONE && b->op.kind != OP_INSERT)) {
+        if (b->f.hub || b->printing || (b->op.kind != OP_NONE && b->op.kind != OP_INSERT)) {
             return false;
         }
-        if (b->out >= 0 && !b->ended) {     /* (a piece whose spool has ended is not kept) */
-            double nozzle = box_gears(c, b) + CFS_CUTTER + CFS_NOZZLE;  /* what went through the nozzle is not in the path */
+        if (b->f.out >= 0 && !b->f.ended) {     /* (a piece whose spool has ended is not kept) */
+            double nozzle = box_tube(c, b) + c->fp.nozzle;  /* what went through the nozzle is not in the path */
 
-            PUT("state %d %c %.0f %.0f\n", i + 1, 'A' + b->out, b->tip < nozzle ? b->tip : nozzle, b->buf);
+            PUT("state %d %c %.0f %.0f\n", i + 1, 'A' + b->f.out, b->f.tip < nozzle ? b->f.tip : nozzle, b->f.buf);
         }
         for (k = 0; k < 4; k++) {
             if (b->slot[k].present) {
@@ -1861,7 +1767,7 @@ void cfs_status(const Cfs *c, char *out, int max)
 {
     int n = 0, i, k;
 
-    PUT("{\"at_toolhead\": %d, \"tube\": %g, \"boxes\": [", cfs_at_toolhead(c), c->tube);
+    PUT("{\"at_toolhead\": %d, \"tube\": %g, \"boxes\": [", cfs_at_toolhead(c), c->fp.tube);
     for (i = 0; i < c->nbox; i++) {
         const CfsBox *b = &c->box[i];
         static const char *const modes[] = { "idle", "pre-loading", "printing", "feeding", "error", "test" };
@@ -1870,13 +1776,13 @@ void cfs_status(const Cfs *c, char *out, int max)
         PUT("%s{\"kind\": \"%s\", \"address\": %d, \"connected\": %s, \"state\": \"%s\", \"mode\": \"%s\", \"buffer\": \"%s\", \"buffer_mm\": %.1f, "
             "\"wheel\": %.1f, \"temp\": %d, \"humidity\": %d, \"out\": %d, \"tip\": %.1f, \"path\": %d, \"tube\": %g, \"at_head\": %s, ",
             i ? ", " : "", b->lite ? "lite" : "cfs", b->addr, b->off ? "false" : "true", b->off ? "off" : b->loader ? "boot loader" : b->addr == 0xfe ? "no address" : "running",
-            modes[box_mode(b)], buffers[box_buffer(b)], b->buf, b->wheel, b->temp, b->humidity, b->out, b->out >= 0 ? b->tip : 0.0,
-            b->path, box_tube(c, b), b->out >= 0 && b->tip >= box_tube(c, b) - 1e-9 && !(b->ended && b->tail >= box_tube(c, b)) ? "true" : "false");
-        if (b->out >= 0 && b->ended) {
-            PUT("\"tail\": %.1f, ", b->tail);
+            modes[box_mode(b)], buffers[box_buffer(b)], b->f.buf, b->wheel, b->temp, b->humidity, b->f.out, b->f.out >= 0 ? b->f.tip : 0.0,
+            b->f.path, box_tube(c, b), b->f.out >= 0 && b->f.tip >= box_tube(c, b) - 1e-9 && !(b->f.ended && b->f.tail >= box_tube(c, b)) ? "true" : "false");
+        if (b->f.out >= 0 && b->f.ended) {
+            PUT("\"tail\": %.1f, ", b->f.tail);
         }
-        if (c->xtravel[b->path] > 0) {
-            PUT("\"xbuf\": {\"travel\": %g, \"slack\": %.1f, \"through\": %s}, ", c->xtravel[b->path], c->xslack[b->path],
+        if (c->fp.xtravel[b->f.path] > 0) {
+            PUT("\"xbuf\": {\"travel\": %g, \"slack\": %.1f, \"through\": %s}, ", c->fp.xtravel[b->f.path], c->fp.xslack[b->f.path],
                 box_through_xbuf(c, b) ? "true" : "false");
         }
         PUT("\"slots\": [");

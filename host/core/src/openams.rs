@@ -26,6 +26,9 @@ use std::path::Path;
 use crate::machine::Machine;
 use crate::qmp::ask;
 
+/// How the units were left (where each filament is, what is left on each spool): the bridge writes it.
+const STORE: &str = "openams-state.txt";
+
 /// The device's id in the board's emulator, and the attachment's name.
 pub const NAME: &str = "cortex_bridge";
 const MAX_UNITS: usize = 4;
@@ -180,6 +183,7 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
 pub fn detach(m: &mut Machine, name: &str, say: &dyn Fn(&str)) -> Result<Option<Value>> {
     let Some(b) = stored(m).filter(|b| text(b, "name") == name) else { return Ok(None) };
     store(m, None)?;
+    let _ = std::fs::remove_file(m.dir.join(STORE));
     say(&format!("{name}: taken out{}", if m.running() { " at the printer's next start" } else { "" }));
     Ok(Some(b))
 }
@@ -219,14 +223,17 @@ pub fn start_args(m: &Machine, run: &Path, usb_chips: usize, say: &dyn Fn(&str))
         .map(|u| format!("{}/{}/{}", text(u, "model"), text(u, "uid"), text(u, "identity")))
         .collect();
     let esc = |p: &Path| p.display().to_string().replace(',', ",,");
+    // the head the units feed (run/world.feed0, shared with the machine: attach::fit), and how the units were left
     vec![
         "-device".into(),
         format!(
-            "scribbler-cortex-bridge,id={NAME},bus={bus},port={port},serial={},units={},bays={},tap={}",
+            "scribbler-cortex-bridge,id={NAME},bus={bus},port={port},serial={},units={},bays={},tap={},feed-link={},store={}",
             text(&b, "serial"),
             units.join(":"),
             esc(&bays),
-            esc(&run.join("cortex-bridge.tap"))
+            esc(&run.join("cortex-bridge.tap")),
+            esc(&run.join("world.feed")),
+            esc(&m.dir.join(STORE))
         )
         .into(),
     ]
@@ -235,7 +242,7 @@ pub fn start_args(m: &Machine, run: &Path, usb_chips: usize, say: &dyn Fn(&str))
 /// Is the word the bridge's ("ams1a=...", "ams2=off", "bridge=on")?
 fn is_word(b: &Value, w: &str) -> bool {
     let key = w.split('=').next().unwrap_or("");
-    if key == "bridge" {
+    if key == "bridge" || key == "buffer" {
         return true;
     }
     let units = b["units"].as_array().map(Vec::len).unwrap_or(0);
@@ -262,7 +269,7 @@ pub fn control(m: &Machine, words: &str) -> Result<String> {
         let lw = w.to_lowercase();
         let Some((key, value)) = lw.split_once('=') else { continue };
         let (Some(n), Some(bay)) = (key.get(3..4).and_then(|c| c.parse::<usize>().ok()), key.as_bytes().get(4)) else { continue };
-        if key.len() != 5 || !bay.is_ascii_lowercase() || matches!(value, "out" | "in") {
+        if key.len() != 5 || !bay.is_ascii_lowercase() || matches!(value, "out" | "in" | "empty" | "jam" | "clog" | "ok") {
             continue;
         }
         if let Some(slot) = b["units"][n - 1]["bays"].get_mut((bay - b'a') as usize) {
@@ -319,6 +326,7 @@ mod tests {
     fn words() {
         let b = json!({"units": [{"name": "ams1"}, {"name": "ams2"}]});
         assert!(is_word(&b, "ams1a=pla/ff0000/50") && is_word(&b, "ams2=off") && is_word(&b, "bridge=on"));
+        assert!(is_word(&b, "ams2_rh=55") && is_word(&b, "buffer=stuck") && is_word(&b, "ams1a=jam"));
         assert!(!is_word(&b, "ams3a=pla") && !is_word(&b, "cfs1a=out") && !is_word(&b, "fan0=blocked"));
         let b = json!({"units": [{"name": "ams1", "bays": ["pla/E53935/100/bambu:GFA00", "none"]}]});
         assert_eq!(bays_text(&b), "ams1a pla/E53935/100/bambu:GFA00\nams1b none\n");

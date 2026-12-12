@@ -5350,10 +5350,13 @@ typedef struct BoardDesc {
     /* the silicone strip the nozzle is wiped on, fixed to the frame at the nozzle's height: the
        nozzle sensor feels it, most on the strip's middle line (wiper_y), nothing wiper_reach away */
     double wiper_x[2], wiper_y, wiper_reach, wiper_counts;
-    /* the K1 CFS kit's tool head (kit_update()): its cutter lever, struck along +Y at X lever_x[0..1]
-       (fitted when lever_x[1] > lever_x[0]), and the regions of the back edge */
+    /* the K1 CFS kit's tool head (kit_update()): its cutter lever, struck along lever_axis (X or Y) in the
+       direction lever_sign (the kit's: +Y), within lever_x[0..1] across it (fitted when lever_x[1] >
+       lever_x[0]) - also OpenAMS's cutter on a generic head (along -X) - and the regions of the back edge */
     struct {
         double lever_x[2], lever_touch, lever_home, lever_end;
+        int lever_axis;
+        double lever_sign;
         int nregion;
         KitRegion region[NREGION];
     } kit;
@@ -10313,14 +10316,30 @@ static void board_notify(BoardState *s, int pin)
 #define BOX_CUT_MM      1.0
 #define BOX_RACK_MM     8.0         /* the head is "in the rack" within this of the places' Y */
 
+/*
+ * Where the head is for a struck cutter lever: within its window across the axis it is struck along,
+ * and how far along that axis, signed so that it grows as the head pushes the lever in (compared with
+ * lever_sign times touch, home, end).
+ */
+static bool kit_lever_in(BoardState *s, double *along)
+{
+    const BoardDesc *d = s->d;
+    double across = coordinate(s, d->kit.lever_axis == AXIS_X ? AXIS_Y : AXIS_X);
+
+    *along = d->kit.lever_sign * coordinate(s, d->kit.lever_axis);
+    return across >= d->kit.lever_x[0] && across <= d->kit.lever_x[1];
+}
+
 static bool box_lever(BoardState *s, double mm)
 {
     const BoardDesc *d = s->d;
     double x = coordinate(s, AXIS_X);
 
     if (kit_lever(d)) {
-        /* the K1 CFS kit's lever: struck along +Y; its switch (and the cut) only from "home" on */
-        return x >= d->kit.lever_x[0] && x <= d->kit.lever_x[1] && coordinate(s, AXIS_Y) >= d->kit.lever_home;
+        /* the K1 CFS kit's lever (OpenAMS's on a generic head): its switch, and the cut, only from "home" on */
+        double along;
+
+        return kit_lever_in(s, &along) && along >= d->kit.lever_sign * d->kit.lever_home;
     }
     if (d->xstop_y[1] > d->xstop_y[0]) {
         /* the K3's cutter: what stops the head at the end of X, between two places in Y */
@@ -10413,7 +10432,9 @@ static void box_init(BoardState *s)
  *   the head's own sensor as its firmware reads it (the U1's analog one per head, a printer's
  *   filament switch); a head without a switch ("switch": -1) has nothing that trips: only the
  *   box senses where its filament is (its buffer fills against gears that stand).
- * There is no cutter on this path (cuts stay 0).  Which heads are fed comes from the description
+ * - the cuts of a struck cutter lever on the head (the description's "kit" "lever": OpenAMS's on a generic
+ *   head, the K1 CFS kit's): head 0's, the head of a printer without a nozzle changer.
+ * Which heads are fed comes from the description
  * ("feed": {"switches": [...], "heads": [...]}) and, while the printer runs, control feeds=0,2|none.
  */
 /*
@@ -10473,9 +10494,10 @@ static void feed_tick(void *opaque)
     BoardState *s = opaque;
     const BoardDesc *d = s->d;
     double spm = s->axis[AXIS_E].steps_per_mm > 0 ? s->axis[AXIS_E].steps_per_mm : 1;
-    bool changed = false;
+    bool changed = false, cut = !d->changer.nplace && box_lever(s, BOX_CUT_MM), struck = cut && !s->box_cut;
     int h, i;
 
+    s->box_cut = cut;
     for (h = 0; h < d->feed_n; h++) {
         CfsLink *l = s->feed_link[h];
         int bit = d->feed_switch[h];
@@ -10484,6 +10506,9 @@ static void feed_tick(void *opaque)
             continue;
         }
         l->e_mm = s->w->fpos[h] / spm;
+        if (struck && h == 0) {
+            qatomic_set(&l->cuts, l->cuts + 1);
+        }
         qatomic_set(&l->in_head, -1);
         qatomic_set(&l->machine_seq, l->machine_seq + 1);
         if (d->feed_buf[h].travel > 0) {
@@ -10822,15 +10847,17 @@ static void kit_update(BoardState *s)
     y = coordinate(s, AXIS_Y);
     z = coordinate(s, AXIS_Z);
     if (kit_lever(d)) {
-        bool in = x >= d->kit.lever_x[0] && x <= d->kit.lever_x[1];
-        bool touched = in && y >= d->kit.lever_touch, home = in && y >= d->kit.lever_home;
-        bool past = in && d->kit.lever_end > 0 && y > d->kit.lever_end;
+        double along, sign = d->kit.lever_sign;
+        bool in = kit_lever_in(s, &along);
+        bool touched = in && along >= sign * d->kit.lever_touch, home = in && along >= sign * d->kit.lever_home;
+        bool past = in && d->kit.lever_end > 0 && along > sign * d->kit.lever_end;
 
         s->kit_strikes += touched && !s->kit_touched;
         s->kit_cuts += home && !s->kit_home;
         if (past && !s->kit_past) {
             s->kit_broken++;
-            snprintf(s->kit_last, sizeof(s->kit_last), "cutter lever pushed past its end (Y %.2f > %.2f) at X %.2f", y, d->kit.lever_end, x);
+            snprintf(s->kit_last, sizeof(s->kit_last), "cutter lever pushed past its end (%c %.2f, its end %.2f) at X %.2f Y %.2f",
+                     d->kit.lever_axis == AXIS_X ? 'X' : 'Y', along * sign, d->kit.lever_end, x, y);
             fprintf(stderr, "kit: %s\n", s->kit_last);
         }
         s->kit_touched = touched;
@@ -13248,6 +13275,13 @@ static const BoardDesc *desc_load(const char *path)
         d->kit.lever_touch = desc_num(lever, "touch", 1e9);
         d->kit.lever_home = desc_num(lever, "home", 1e9);
         d->kit.lever_end = desc_num(lever, "end", 0);
+        {
+            const char *along = lever ? qdict_get_try_str(lever, "along") : NULL;
+
+            /* "+y" (the kit's, and without), "-y", "+x", "-x" */
+            d->kit.lever_axis = along && (along[1] == 'x' || along[1] == 'X') ? AXIS_X : AXIS_Y;
+            d->kit.lever_sign = along && along[0] == '-' ? -1 : 1;
+        }
         l = sub ? qdict_get_qlist(sub, "regions") : NULL;
         d->kit.nregion = 0;
         if (l) {
