@@ -12,6 +12,7 @@
 #include "terminal.h"
 #include "files.h"
 #include "klipperlog.h"
+#include "logview.h"
 #include "tweaks.h"
 #include "u1hands.h"
 #include "handpad.h"
@@ -1585,6 +1586,16 @@ public:
         klipperLog->onShowChips = [this](const QString &chip) { showChip(chip); };
         klipperLog->onReport = [this](const QString &file) { openInPrinterFolder(file); };
         addPage("klipper", tr("Klipper"), klipperLog, tr("Klipper's messages and the commands sent to it, as a web interface's console shows them (through Moonraker, while the printer is on a network)"));
+        // the printer's log files, as the manager's Logs tab shows them; Klipper's log first. Read
+        // each time the page comes to the front, and followed while it is there
+        logView = new LogView(QStringLiteral("klippy"));
+        logView->running = [this] { return running; };
+        logView->onReport = [this](const QString &file) { openInPrinterFolder(file); };
+        QDockWidget *logs = addPage("logs", tr("Logs"), logView, tr("The printer's log files: Klipper's, the serial console's, each chip emulator's and the last start's"));
+        connect(logs, &QDockWidget::visibilityChanged, this, [this](bool on) {
+            if (on)
+                logView->load(this->id);
+        });
         const QJsonArray have = take(nvm_terminals_json(id.toUtf8().constData()))["terminals"].toArray();
         for (const auto &v : have) {
             const QString port = v.toObject()["id"].toString();
@@ -2430,6 +2441,8 @@ private:
             if (has || filamentDock->isVisible())
                 filamentView->sync(s["ams"].toObject(), running);
         }
+        if (logView)
+            logView->setStatus(s);
         for (auto *t : terminals)
             t->setRunning(running);
         // heard while it runs and its window is there (shown or minimized; not after "close, keep it running")
@@ -2928,6 +2941,7 @@ private:
     double runStarted = 0;              // the run the graphs are of
     int plugged = -1;                   // USB sticks in its socket at the last look
     KlipperLog *klipperLog = nullptr;
+    LogView *logView = nullptr;         // the Logs page
     TweaksPage *tweaksPage = nullptr;
     U1Hands *u1Hands = nullptr;         // a printer with docks: its heads, plate and mains by hand
     HandPad *handPad = nullptr;         // a printer with the Creator 5's holders: the carriage pushed by hand
@@ -4296,7 +4310,7 @@ public:
         auto *find = new QShortcut(QKeySequence::Find, this);
         connect(find, &QShortcut::activated, this, [this] {
             // (in a log: its own field; else the list's)
-            QLineEdit *field = logFind && shell::inner(tabs->currentWidget()) == logText->parentWidget() && stack->currentIndex() == 1 ? logFind : filter;
+            QLineEdit *field = logView && shell::inner(tabs->currentWidget()) == logView && stack->currentIndex() == 1 ? logView->findField() : filter;
             field->setFocus();
             field->selectAll();
         });
@@ -4502,19 +4516,6 @@ public:
     }
 
 protected:
-    // Shift+Enter in the log's find field: the place before
-    bool eventFilter(QObject *o, QEvent *e) override
-    {
-        if (o == logFind && e->type() == QEvent::KeyPress) {
-            auto *k = static_cast<QKeyEvent *>(e);
-            if ((k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter) && (k->modifiers() & Qt::ShiftModifier)) {
-                findInLog(-1);
-                return true;
-            }
-        }
-        return QMainWindow::eventFilter(o, e);
-    }
-
     void closeEvent(QCloseEvent *e) override
     {
         QSettings().setValue("manager/geometry", saveGeometry());
@@ -4687,16 +4688,8 @@ private:
             statusBusy = false;
             if (asked == current && s["ok"].toBool()) {
                 status = withFixture(s);
-                // a chip crashed or runs again: the Logs tab's note and view say it at once
-                const QJsonObject c = status["running"].toBool() ? status.value(QLatin1String("chip_crash")).toObject() : QJsonObject();
-                const QString seen = c["over"].isNull() ? c["chip"].toString() + QString::number(c["since"].toDouble()) : QString();
-                if (seen != crashSeen) {
-                    crashSeen = seen;
-                    if (loaded.contains("logs")) {
-                        readWrong();
-                        readLog();
-                    }
-                }
+                // (a chip crashed or runs again: the Logs tab's note and view say it at once)
+                logView->setStatus(status);
                 showOverview();
             }
         });
@@ -5110,335 +5103,13 @@ private:
 
     // ---- Logs
 
-    // A line of a log that says something went wrong
-    static bool logProblem(const QString &line)
-    {
-        static const QRegularExpression bad(QStringLiteral("error|fail|shutdown|panic|cannot|could not|not found|refus|timed? ?out|unable|lost communication|traceback|exception|^!!"),
-                                            QRegularExpression::CaseInsensitiveOption);
-        // (Klipper lists the methods it offers, "shutdown_machine" among them: not trouble; nor are the
-        // questions Creality's Klipper writes down whole, with every object's name in them)
-        return bad.match(line).hasMatch() && !line.contains(QLatin1String("registering remote method")) && !line.contains(QLatin1String("webhooks:_handle_query"));
-    }
-
-    // a line of the log view that is scribbler's annotation, not the log's (its block's user state)
-    enum { ANNOTATION = 7001 };
-
-    // In a log: the lines that say something went wrong stand out, the rest is dimmed
-    class LogMarks : public QSyntaxHighlighter
-    {
-    public:
-        using QSyntaxHighlighter::QSyntaxHighlighter;
-
-    protected:
-        void highlightBlock(const QString &text) override
-        {
-            const shell::Look l = shell::look();
-            QTextCharFormat f;
-            if (currentBlock().userState() == ANNOTATION) {     // (scribbler's line under one of Klipper's: not in the log itself)
-                f.setForeground(l.badText);
-                f.setBackground(l.badBack);
-                f.setFontItalic(true);
-            } else if (logProblem(text)) {
-                f.setForeground(l.waitText);
-                f.setFontWeight(QFont::DemiBold);
-            } else {
-                f.setForeground(l.soft);
-            }
-            setFormat(0, int(text.size()), f);
-        }
-    };
-
+    // the printer's log files (logview.h), as in its window's Logs page
     void buildLogs()
     {
-        const shell::Look look = shell::look();
-        auto *page = new QWidget;
-        page->setStyleSheet(shell::sheet(look));
-        auto *l = new QVBoxLayout(page);
-        // what went wrong, as far as the logs say: the start's last trouble and Klipper's last error
-        logWrong = new QFrame;
-        logWrong->setObjectName(QStringLiteral("shellNote"));
-        auto *wl = new QVBoxLayout(logWrong);
-        wl->setContentsMargins(14, 8, 14, 8);
-        wl->setSpacing(2);
-        for (int k = 0; k < 2; k++) {
-            auto *row = new QHBoxLayout;
-            row->setSpacing(10);
-            logWrongLine[k] = new shell::OneLine;
-            logWrongLine[k]->setColor(look.noteText);
-            row->addWidget(logWrongLine[k], 1);
-            logWrongShow[k] = new QPushButton(tr("Show"));
-            logWrongShow[k]->setProperty("shell", "notelink");
-            logWrongShow[k]->setStyleSheet(QStringLiteral("QPushButton { padding: 2px 0; }"));
-            logWrongShow[k]->setCursor(Qt::PointingHandCursor);
-            connect(logWrongShow[k], &QPushButton::clicked, this, [this, k] {
-                logJump = logWrongText[k];
-                const int at = logWhich->findData(k ? "klippy" : "launch");
-                if (logWhich->currentIndex() == at)
-                    jumpInLog();
-                else
-                    logWhich->setCurrentIndex(at);
-            });
-            row->addWidget(logWrongShow[k]);
-            wl->addLayout(row);
-        }
-        // ... and why, where a chip crashed (the run's record): in red, with its crash report
-        {
-            auto *row = new QHBoxLayout;
-            row->setSpacing(10);
-            logCrashLine = new shell::OneLine;
-            logCrashLine->setColor(look.badText);
-            row->addWidget(logCrashLine, 1);
-            logCrashShow = new QPushButton(tr("Crash report"));
-            logCrashShow->setProperty("shell", "notelink");
-            logCrashShow->setStyleSheet(QStringLiteral("QPushButton { padding: 2px 0; }"));
-            logCrashShow->setCursor(Qt::PointingHandCursor);
-            connect(logCrashShow, &QPushButton::clicked, this, [this] { openInFolderOf(status.value(QLatin1String("chip_crash")).toObject()["report"].toString()); });
-            row->addWidget(logCrashShow);
-            logCrashRow = new QWidget;
-            row->setContentsMargins(0, 0, 0, 0);
-            logCrashRow->setLayout(row);
-            logCrashRow->hide();
-            wl->addWidget(logCrashRow);
-        }
-        logWrong->hide();
-        l->addWidget(logWrong);
-        logFine = new QLabel;
-        logFine->setEnabled(false);
-        logFine->hide();
-        l->addWidget(logFine);
-        auto *row = new QHBoxLayout;
-        logWhich = new QComboBox;
-        logWhich->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-        logWhich->setAccessibleName(tr("Which log"));
-        row->addWidget(logWhich);
-        logFind = new QLineEdit;
-        logFind->setPlaceholderText(tr("Find in this log"));
-        logFind->setAccessibleName(tr("Find in this log"));
-        logFind->setClearButtonEnabled(true);
-        logFind->setMaximumWidth(260);
-        logFind->setToolTip(tr("Enter: next match; Shift+Enter: previous match"));
-        logFind->installEventFilter(this);
-        row->addWidget(logFind, 1);
-        logFound = new QLabel;
-        logFound->setEnabled(false);
-        row->addWidget(logFound);
-        logFollow = new QCheckBox(tr("Follow"));
-        logFollow->setChecked(true);
-        row->addWidget(logFollow);
-        auto *again = new QPushButton(tr("Reload"));
-        row->addWidget(again);
-        logHint = new shell::OneLine;
-        logHint->setColor(look.softer);
-        row->addWidget(logHint, 2);
-        l->addLayout(row);
-        logText = new QPlainTextEdit;
-        logText->setReadOnly(true);
-        logText->setLineWrapMode(QPlainTextEdit::NoWrap);
-        logText->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        logMarks = new LogMarks(logText->document());
-        l->addWidget(logText, 1);
-        connect(logWhich, &QComboBox::currentIndexChanged, this, [this] { readLog(); });
-        connect(again, &QPushButton::clicked, this, [this] { readLog(); });
-        connect(logFind, &QLineEdit::textChanged, this, [this] {
-            findInLog(0);
-            // (looking for something: in all of the log the library gives, not only the last lines shown otherwise)
-            if (logFind->text().isEmpty() == logDeep)
-                readLog();
-        });
-        connect(logFind, &QLineEdit::returnPressed, this, [this] { findInLog(1); });
-        auto *t = new QTimer(this);
-        connect(t, &QTimer::timeout, this, [this] {
-            if (shell::inner(tabs->currentWidget()) == logText->parentWidget() && logFollow->isChecked() && runningNow && isVisible() && logFind->text().isEmpty())
-                readLog();
-        });
-        t->start(2500);
-        tabs->addTab(shell::framed(page), tr("Logs"));
-    }
-
-    // The text of the field in the log: every place marked, one of them the place the view is at.
-    // step: 0 the first from where the view is, 1 the next, -1 the one before
-    void findInLog(int step)
-    {
-        const QString want = logFind->text();
-        QList<QTextEdit::ExtraSelection> marks;
-        logFound->clear();
-        if (want.isEmpty()) {
-            logText->setExtraSelections(marks);
-            return;
-        }
-        const shell::Look l = shell::look();
-        QTextDocument *doc = logText->document();
-        QList<QTextCursor> found;
-        for (QTextCursor c = doc->find(want, 0); !c.isNull() && found.size() < 2000; c = doc->find(want, c))
-            if (c.block().userState() != ANNOTATION)        // (scribbler's own lines are not the log's)
-                found << c;
-        if (found.isEmpty()) {
-            logText->setExtraSelections(marks);
-            logFound->setText(logDeep ? tr("not found in the %1 lines of this log").arg(QLocale().toString(doc->blockCount())) : tr("not found in this log"));
-            return;
-        }
-        // (the place: the one at or after the cursor, or the next / the one before it)
-        const int here = logText->textCursor().selectionStart();
-        int at = 0;
-        while (at < found.size() - 1 && found[at].selectionStart() < here)
-            at++;
-        if (step && found[at].selectionStart() == here)
-            at = int((at + step + found.size()) % found.size());
-        else if (step < 0)
-            at = int((at - 1 + found.size()) % found.size());
-        for (int k = 0; k < found.size(); k++) {
-            QTextEdit::ExtraSelection m;
-            m.cursor = found[k];
-            m.format.setBackground(k == at ? l.accent : l.picked);
-            m.format.setForeground(k == at ? QColor(Qt::white) : l.text);
-            marks << m;
-        }
-        logText->setExtraSelections(marks);
-        QTextCursor c = found[at];
-        c.setPosition(c.selectionStart());
-        logText->setTextCursor(c);
-        logText->centerCursor();
-        logFound->setText(logDeep ? tr("%1 of %2 in %3 lines").arg(at + 1).arg(found.size()).arg(QLocale().toString(doc->blockCount())) : tr("%1 of %2").arg(at + 1).arg(found.size()));
-    }
-
-    // to the line the note at the top spoke of
-    void jumpInLog()
-    {
-        if (logJump.isEmpty())
-            return;
-        const QTextCursor c = logText->document()->find(logJump.left(120), logText->document()->characterCount() - 1, QTextDocument::FindBackward);
-        if (!c.isNull()) {
-            logFollow->setChecked(false);
-            QTextCursor at = c;
-            at.setPosition(c.selectionStart());
-            logText->setTextCursor(at);
-            logText->centerCursor();
-            QTextEdit::ExtraSelection m;
-            m.cursor = c;
-            m.cursor.select(QTextCursor::LineUnderCursor);
-            m.format.setBackground(shell::look().noteBack);
-            logText->setExtraSelections({m});
-            logJump.clear();
-        }
-    }
-
-    // The note over the logs: the last line of the start's log and of Klipper's that says something
-    // went wrong (each with "Show"), or a quiet line that there is none
-    void readWrong()
-    {
-        QByteArray i = current.toUtf8();
-        QString asked = current;
-        async(this, [i] { return QJsonObject{{"launch", take(nvm_log_json(i.constData(), "launch", 400))["text"]}, {"klippy", take(nvm_log_json(i.constData(), "klippy", 400))["text"]}}; },
-              [this, asked](const QJsonObject &r) {
-            if (asked != current)
-                return;
-            bool any = false;
-            for (int k = 0; k < 2; k++) {
-                const QStringList lines = r[k ? "klippy" : "launch"].toString().split('\n');
-                QString last;
-                for (qsizetype n = lines.size() - 1; n >= 0 && last.isEmpty(); n--) {
-                    // (Klipper's log repeats its configuration: a setting's name is not an error)
-                    const bool setting = k && QRegularExpression(QStringLiteral("^[a-z_0-9]+ ?[=:]")).match(lines[n]).hasMatch();
-                    if (!setting && logProblem(lines[n]))
-                        last = lines[n].trimmed();
-                }
-                logWrongText[k] = last;
-                logWrongLine[k]->setText(last.isEmpty() ? QString() : (k ? tr("Klipper's last error: %1") : tr("Last start: %1")).arg(last));
-                logWrongLine[k]->setVisible(!last.isEmpty());
-                logWrongShow[k]->setVisible(!last.isEmpty());
-                any = any || !last.isEmpty();
-            }
-            // a chip crashed in this run: said under Klipper's error, as its cause
-            const QJsonObject crash = status["running"].toBool() ? status.value(QLatin1String("chip_crash")).toObject() : QJsonObject();
-            if (!crash.isEmpty() && crash["over"].isNull()) {
-                const QString chip = crash["klipper_name"].toString(crash["chip"].toString()), words = crash["words"].toString();
-                const bool loop = crash["kind"].toString() == "loop", after = !logWrongText[1].isEmpty();
-                logCrashLine->setText(loop ? (after ? tr("… because chip \"%1\" keeps resetting: %2") : tr("Chip \"%1\" keeps resetting: %2")).arg(chip, words)
-                                           : (after ? tr("… because chip \"%1\" crashed at %2: it locked up, %3") : tr("Chip \"%1\" crashed at %2: it locked up, %3")).arg(chip, shell::crashTime(crash), words));
-                logCrashShow->setVisible(!crash["report"].toString().isEmpty());
-                logCrashRow->show();
-                any = true;
-            } else {
-                logCrashRow->hide();
-            }
-            logWrong->setVisible(any);
-            logFine->setText(tr("No errors in the start log or Klipper's log."));
-            logFine->setVisible(!any);
-        });
-    }
-
-    void readLog()
-    {
-        QString which = logWhich->currentData().toString();
-        if (which.isEmpty() || current.isEmpty() || logBusy)
-            return;
-        logBusy = true;
-        logHint->setText(which == "klippy" ? tr("Read from the printer's storage: while it is running, the last lines may be missing.") : QString());
-        QByteArray i = current.toUtf8(), w = which.toUtf8();
-        // (the last 400 lines to read along; while something is looked for, as much as the library gives: LOG_ALL lines)
-        const bool deep = !logFind->text().isEmpty();
-        QString asked = current + "/" + which;
-        async(this, [i, w, deep] { return take(nvm_log_json(i.constData(), w.constData(), deep ? LOG_ALL : 400)); }, [this, asked, deep](const QJsonObject &r) {
-            logBusy = false;
-            if (asked != current + "/" + logWhich->currentData().toString() || deep != !logFind->text().isEmpty())
-                return readLog();
-            logDeep = deep;
-            const QString t = r["text"].toString();
-            // Klipper's log while a chip of this run crashed: scribbler's lines under Klipper's words for it (the core
-            // says which: nvm_crash_json "annotate"), drawn here only - the log itself is not changed
-            const QJsonObject crash = status["running"].toBool() ? status.value(QLatin1String("chip_crash")).toObject() : QJsonObject();
-            const bool annotate = logWhich->currentData().toString() == "klippy" && !crash.isEmpty() && crash["over"].isNull();
-            const QString key = annotate ? crash["chip"].toString() + QString::number(crash["since"].toDouble()) : QString();
-            if (t == logRaw && key == logAnnotated)
-                return jumpInLog();
-            if (!annotate)
-                return showLog(t, QJsonArray(), key);
-            QJsonArray lines;
-            for (const QString &line : t.split('\n'))
-                lines.append(line);
-            const QByteArray i = current.toUtf8(), j = QJsonDocument(QJsonObject{{"op", "annotate"}, {"lines", lines}}).toJson(QJsonDocument::Compact);
-            logBusy = true;
-            async(this, [i, j] { return take(nvm_crash_json(i.constData(), j.constData())); }, [this, t, key, asked](const QJsonObject &a) {
-                logBusy = false;
-                if (asked != current + "/" + logWhich->currentData().toString())
-                    return readLog();
-                showLog(t, a["ok"].toBool() ? a["notes"].toArray() : QJsonArray(), key);
-            });
-        });
-    }
-
-    // the log's text in the view, with scribbler's line under each one the core annotated (notes: one per line)
-    void showLog(const QString &t, const QJsonArray &notes, const QString &key)
-    {
-        logRaw = t;
-        logAnnotated = key;
-        QString shown = t;
-        QList<int> marks;       // (the blocks that are annotations)
-        if (!notes.isEmpty()) {
-            const QStringList lines = t.split('\n');
-            QStringList out;
-            for (qsizetype n = 0; n < lines.size(); n++) {
-                out << lines[n];
-                const QJsonObject note = n < notes.size() ? notes[n].toObject() : QJsonObject();
-                if (note.isEmpty())
-                    continue;
-                marks << int(out.size());
-                out << QStringLiteral("    \u258d scribbler: %1").arg(shell::crashLocal(note, note["first"].toBool(true) ? note["text"].toString() : note["again"].toString(note["text"].toString())));
-            }
-            shown = out.join('\n');
-        }
-        QScrollBar *sb = logText->verticalScrollBar();
-        bool atEnd = sb->value() >= sb->maximum() - 4;
-        int at = sb->value();
-        logText->setPlainText(shown);
-        for (int b : std::as_const(marks))
-            logText->document()->findBlockByNumber(b).setUserState(ANNOTATION);
-        if (!marks.isEmpty())
-            logMarks->rehighlight();
-        sb->setValue(atEnd || logFollow->isChecked() ? sb->maximum() : at);
-        if (!logFind->text().isEmpty())
-            findInLog(0);
-        jumpInLog();
+        logView = new LogView;
+        logView->running = [this] { return runningNow && isVisible() && shell::inner(tabs->currentWidget()) == logView; };
+        logView->onReport = [this](const QString &file) { openInFolderOf(file); };
+        tabs->addTab(shell::framed(logView), tr("Logs"));
     }
 
     // ---- Settings
@@ -5509,22 +5180,8 @@ private:
                 if (!files->topLevelItemCount())
                     new QTreeWidgetItem(files, {tr("No files")});
             });
-        } else if (w == logText->parentWidget() && fresh("logs")) {
-            async(this, [i] { return take(nvm_logs_json(i.constData())); }, [this, asked](const QJsonObject &r) {
-                if (asked != current)
-                    return;
-                QString keep = logWhich->currentData().toString();
-                QSignalBlocker b(logWhich);
-                logWhich->clear();
-                for (const auto &v : r["logs"].toArray())
-                    logWhich->addItem(v.toObject()["name"].toString(), v.toObject()["id"].toString());
-                logWhich->setCurrentIndex(qMax(0, logWhich->findData(keep)));
-                b.unblock();
-                logText->clear();
-                logRaw.clear();
-                readLog();
-                readWrong();
-            });
+        } else if (w == logView && fresh("logs")) {
+            logView->load(current);
         } else if (w == settingsPage) {
             settingsPage->setPrinter(current);
             settingsPage->refresh();
@@ -5833,7 +5490,7 @@ private:
     bool jobBusy = false;
     QSet<QString> loaded;
     int runningCount = 0;
-    bool runningNow = false, starting = false, listBusy = false, statusBusy = false, logBusy = false;
+    bool runningNow = false, starting = false, listBusy = false, statusBusy = false;
     bool quitSettled = false;       // what becomes of the running printers is settled (settleQuit)
 
     QVBoxLayout *previewHolder;
@@ -5841,24 +5498,8 @@ private:
     HardwarePage *hwPage;
     QTreeWidget *modTree, *files;
     QLabel *modText, *modNote, *filesLead;
-    shell::OneLine *logHint;
-    QFrame *logWrong = nullptr;             // the note over the logs: what went wrong
-    QWidget *logCrashRow = nullptr;         // ... and a chip that crashed, as its cause
-    shell::OneLine *logCrashLine = nullptr;
-    QPushButton *logCrashShow = nullptr;
-    QSyntaxHighlighter *logMarks = nullptr;
-    QString logRaw, logAnnotated, crashSeen;           // the log's own text as shown, and the crash its annotations are of
-    shell::OneLine *logWrongLine[2] = {};   // ... at its last start, and in Klipper
-    QPushButton *logWrongShow[2] = {};
-    QString logWrongText[2], logJump;       // the lines themselves; the one to go to once its log is read
-    QLabel *logFine = nullptr, *logFound = nullptr;
-    QLineEdit *logFind = nullptr;
-    bool logDeep = false;                   // the log shown was read whole, for the find field
-    enum { LOG_ALL = 60000 };
+    LogView *logView = nullptr;            // the Logs tab
     QPushButton *modFit, *modRemove, *addFile;
-    QComboBox *logWhich;
-    QCheckBox *logFollow;
-    QPlainTextEdit *logText;
     SettingsPage *settingsPage;
 };
 
