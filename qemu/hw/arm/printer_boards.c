@@ -13854,6 +13854,8 @@ static void boards_init(MachineState *machine)
         s->rp = rp2040_init(mcu, OBJECT(machine), d->mcu_name[s->chip], s->chip, s->uid_tag, s->sim_fw || !rp_usb ? NULL : serial_hd(0));     /* (simulated: sim_chip_init()'s device has the cable) */
         if (!rp_usb && !s->sim_fw) {
             rp2040_uart_line(s->rp, serial_hd(0));
+        } else if (!rp_usb) {
+            gd32_sim_line(mcu, serial_hd(0), RP2040_HZ);    /* simulated on the wire: its model's bytes on UART0's line (clk_peri: clk_sys) */
         }
         if (gen_has_uid[s->chip]) {
             rp2040_set_uid(s->rp, gen_uid[s->chip]);    /* (the number printer.cfg's by-id name has: a generic printer's board) */

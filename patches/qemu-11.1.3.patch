@@ -10624,3 +10624,92 @@ index c5ce148..ba188ae 100644
  };
  
  #endif
+diff --git a/hw/char/pl011.c b/hw/char/pl011.c
+--- a/hw/char/pl011.c
++++ b/hw/char/pl011.c
+@@ -478,6 +478,9 @@ static void pl011_write(void *opaque, hw
+         }
+         s->cr = value;
+         pl011_loopback_mdmctrl(s);
++        if (s->lossless) {
++            qemu_chr_fe_accept_input(&s->chr);  /* scribbler: maybe nobody listens now (pl011_nobody_listens()) */
++        }
+         break;
+     case 13: /* UARTIFS */
+         s->ifl = value;
+@@ -486,6 +489,9 @@ static void pl011_write(void *opaque, hw
+     case 14: /* UARTIMSC */
+         s->int_enabled = value;
+         pl011_update(s);
++        if (s->lossless) {
++            qemu_chr_fe_accept_input(&s->chr);  /* scribbler: as UARTCR */
++        }
+         break;
+     case 17: /* UARTICR */
+         s->int_level &= ~value;
+@@ -503,12 +509,32 @@ static void pl011_write(void *opaque, hw
+     }
+ }
+ 
++/*
++ * scribbler: a chip's line (property "lossless": a controller board on a Raspberry Pi's header)
++ * whose receiver nobody serves - the UART or its receiver off, or the receive interrupts masked:
++ * the port is closed, or the system has not opened it yet - takes what comes all the same, as a
++ * real UART does: the FIFO fills and the rest is lost (overrun).  QEMU keeps a sender waiting
++ * while the FIFO is full: the chip's emulator then waited for good inside its write, and with it
++ * the printer's time (its stall watch), the Pi's included - so the port was never opened.  Seen
++ * when a Zero 2 W rebooted with an SKR Pico on its UART: Klipper's messages from the board came
++ * while the Pi was starting.
++ */
++static bool pl011_nobody_listens(PL011State *s)
++{
++    return s->lossless && ((s->cr & (CR_UARTEN | CR_RXE)) != (CR_UARTEN | CR_RXE) ||
++                           !(s->int_enabled & (INT_RX | INT_RT)));
++}
++
+ static int pl011_can_receive(void *opaque)
+ {
+     PL011State *s = (PL011State *)opaque;
+     unsigned fifo_depth = pl011_get_fifo_depth(s);
+     unsigned fifo_available = fifo_depth - s->read_count;
+ 
++    if (pl011_nobody_listens(s)) {
++        return 1;                       /* (taken, and kept while the FIFO has room: pl011_receive()) */
++    }
++
+     /*
+      * In theory we should check the UART and RX enable bits here and
+      * return 0 if they are not set (so the guest can't receive data
+@@ -536,6 +562,13 @@ static void pl011_receive(void *opaque,
+     }
+ 
+     for (int i = 0; i < size; i++) {
++        PL011State *s = opaque;
++
++        if (s->read_count >= pl011_get_fifo_depth(s)) {
++            s->int_level |= INT_OE;     /* scribbler: nobody listens (pl011_nobody_listens()): lost */
++            pl011_update(s);
++            continue;
++        }
+         pl011_fifo_rx_put(opaque, buf[i]);
+     }
+ }
+@@ -640,6 +673,7 @@ static const VMStateDescription vmstate_
+ static const Property pl011_properties[] = {
+     DEFINE_PROP_CHR("chardev", PL011State, chr),
+     DEFINE_PROP_BOOL("migrate-clk", PL011State, migrate_clk, true),
++    DEFINE_PROP_BOOL("lossless", PL011State, lossless, false),
+ };
+ 
+ static void pl011_init(Object *obj)
+diff --git a/include/hw/char/pl011.h b/include/hw/char/pl011.h
+--- a/include/hw/char/pl011.h
++++ b/include/hw/char/pl011.h
+@@ -52,6 +52,7 @@ struct PL011State {
+     Clock *clk;
+     bool migrate_clk;
+     bool logged_disabled_uart;
++    bool lossless;              /* scribbler: a chip's line (pl011_nobody_listens()) */
+     const unsigned char *id;
+     /*
+      * Since some users embed this struct directly, we must

@@ -335,7 +335,9 @@ const USAGE: &str = "usage: scribbler <command>
                                      usb_hub (the K1 family and the Nebula Pad: the hub on the board in front of the USB
                                      socket - usb2: a USB 2.0 hub, high speed (480 Mb/s), as the board has, the default;
                                      usb1: a USB 1.1 hub, everything on the socket at full speed (12 Mb/s), to reproduce a
-                                     slow set-up). From the next start
+                                     slow set-up); the Raspberry Pi Zero 2 W: a hub in its one USB port - usb2 (high
+                                     speed) or usb1 (full speed), four sockets for boards and other devices - or none,
+                                     the board plugged straight in, the default. From the next start
                                      spl (the Creator 5 and Creator 5 Pro: how Linux is started - played: scribbler
                                      does the boot stage's work in its place (reads the ota slot, loads the kernel, the
                                      command line), the default; run: the board's boot ROM hands over to the boot stage on

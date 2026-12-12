@@ -88,7 +88,7 @@ and a print.
 | **FlashForge Creator 5 Pro**, Creator 5 - on OpenCreator | **Ingenic X2600** | **works** (2026-12-04; simulated chips) | made from a printer's eMMC image with OpenCreator (Kalico) on it - you supply it: FlashForge publishes no firmware to download. The four chips on OpenCreator's Kalico builds, Klipper ready, homing, four-tool changes, FlashForge's tool-offset calibration, eddy probes and bed mesh, heaters, a two-tool print, Wi-Fi (its own RTL8821CU), its camera, buzzer, doors and accelerometer. Not run yet: FlashForge's own stock firmware |
 | **Creator 5, Creator 5 Pro from OpenCreator from Scratch** (OCFS) | **Ingenic X2600** | **works** (2026-12-05; simulated chips) | made from OCFS's package alone, no FlashForge file: an erased eMMC and four erased chips; the first start flashes the chips through their boot loaders, asks for the model on the touchscreen, downloads and installs, restarts on its own and reaches Klipper ready (recipes creator5-ocfs and creator5-pro-ocfs, about 1 h each, on OCFS development packages); then G28 and a two-tool print to complete. OCFS's first published package (0.1.0) is what `create` now fetches when none is given |
 | Your own Klipper printer on a **Raspberry Pi 3B** (generic-pi3b) | Broadcom BCM2837 | **works** (2026-12-09; Wi-Fi 2026-12-11) | MainsailOS 3.0.2 with a BTT Octopus on USB: Klipper ready, a short print; on Ethernet or on its own Wi-Fi (BCM43438), set up at create as Raspberry Pi Imager would; a reboot from inside the Pi |
-| Your own Klipper printer on a **Raspberry Pi Zero 2 W** (generic-pi02w) | Broadcom BCM2710A1 (RP3A0) | untested (2026-12-12) | MainsailOS 3.0.2 with a BTT SKR Pico (RP2040, emulated) on its USB port: Wi-Fi (43436P) joined, Mainsail, Klipper ready, a short print with homing (fast heating). Open: after the Zero reboots itself the SKR Pico isn't found again until the printer is restarted |
+| Your own Klipper printer on a **Raspberry Pi Zero 2 W** (generic-pi02w) | Broadcom BCM2710A1 (RP3A0) | untested (2026-12-12) | MainsailOS 3.0.2: Wi-Fi (43436P) joined, Mainsail, Klipper ready, a short print with homing (fast heating) with a BTT SKR Pico (RP2040) on its USB port (also after three reboots from inside the Pi) or on its header UART (emulated or simulated), and with a BTT Octopus on USB, straight in or behind a hub. Open: a new card's first start can hang after its first reboot; switching the printer off and on again gets past it |
 | Ender-3 V3 Neo, K1 Max 2025, K1C 2025 | Ingenic X2600 | blocked | their kernel and Creality's own programs are encrypted with a key the printer holds (HANDOFF, "K1C 2025") |
 
 Which printers are Allwinner was read from Creality's public firmware catalogue and from the
@@ -1940,7 +1940,8 @@ followed at every start, as its firmware would.
   `scribbler-open`). Your image file isn't changed, and `status` shows what was set up. The Pi 3B's chip is a BCM43438,
   the Zero 2 W's a 43436P (boards made since November 2025; `set ID wifi=43436s` for an earlier one). Bluetooth isn't
   emulated.
-- **Controller boards:** on USB (the Pi 3B's sockets; the Zero 2 W's one port, as through an OTG adapter), on CAN through
+- **Controller boards:** on USB (the Pi 3B's sockets; the Zero 2 W's one port, as through an OTG adapter, or the four
+  sockets of a hub in it: `set ID usb_hub=usb2`, or `usb1` for a full-speed one), on CAN through
   a USB-CAN adapter (Pi 3B), or on the 40-pin header's UART (`serial: /dev/ttyAMA0` or `/dev/serial0`, with
   `dtoverlay=disable-bt` as MainsailOS has it): a BTT SKR Pico built for "UART0 on GPIO0/GPIO1", or a K1 mainboard.
 - **Serial console:** silent until you turn it on inside the Pi, as on the real one: raspi-config, Serial Port, login

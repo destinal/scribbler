@@ -60,7 +60,8 @@ pub enum Via {
     Usb,
 }
 
-/// The families whose line the emulator always makes a USB cable (printer_boards.c's stm32[], the AT32F415, the RP2040).
+/// The families whose line the emulator always makes a USB cable (printer_boards.c's stm32[], the AT32F415, the RP2040
+/// unless its "serial" is a UART).
 const USB_ONLY: &[&str] = &["stm32f103", "at32f415", "rp2040"];
 
 /// The generic boards' families: their line is USB or a UART as the chip's "serial" says (generic_chips.c.inc, gen_on_usb).
@@ -74,10 +75,12 @@ pub fn line(entry: &mut Value, simulated: bool) -> Result<Via> {
         bail!("chip \"{name}\" is on a CAN bus: only a chip on a serial line or USB can run by itself");
     }
     let family = entry["family"].as_str().unwrap_or("");
-    if USB_ONLY.contains(&family) {
+    let serial = entry["serial"].as_str().unwrap_or("");
+    // (an RP2040 whose line is its UART0 - an SKR Pico on a Raspberry Pi's header - as printer_boards.c wires it)
+    let wired = family == "rp2040" && (serial.starts_with("/dev/ttyS") || serial.starts_with("/dev/ttyAMA"));
+    if USB_ONLY.contains(&family) && !wired {
         return Ok(Via::Usb);
     }
-    let serial = entry["serial"].as_str().unwrap_or("");
     let usb_name = serial.starts_with("/dev/serial/by-id/usb-") || serial.starts_with("/dev/ttyACM");
     if BY_NAME.contains(&family) && usb_name && entry["canbus_uuid"].as_str().is_none_or(str::is_empty) {
         if !simulated {
@@ -488,6 +491,11 @@ mod tests {
         // the SV08's chips: always on USB
         let mut e = entry("stm32f103", "/dev/ttyACM0");
         assert_eq!(line(&mut e, true).unwrap(), Via::Usb);
+        // an RP2040: on USB, unless printer.cfg has it on a UART (an SKR Pico on a Pi's header)
+        for sim in [true, false] {
+            assert_eq!(line(&mut entry("rp2040", "/dev/serial/by-id/usb-Klipper_rp2040_4550357128922FAC-if00"), sim).unwrap(), Via::Usb);
+            assert_eq!(line(&mut entry("rp2040", "/dev/ttyAMA0"), sim).unwrap(), Via::Uart);
+        }
         // a chip on CAN: refused, in words
         let mut e = json!({"name": "EBBCan", "family": "stm32g0b1", "canbus_uuid": "0123456789ab"});
         assert!(line(&mut e, true).unwrap_err().to_string().contains("is on a CAN bus"));

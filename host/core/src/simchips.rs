@@ -156,8 +156,9 @@ pub fn chip_named(desc: &Value, name: &str) -> Option<String> {
     names.iter().find(|n| *n == name).or_else(|| names.iter().find(|n| *n == short)).cloned()
 }
 
-/// The chip families the simulated chip has a model of on a serial port of the board.
-const ON_SERIAL: &[&str] = &["gd32f303", "gd32e230", "at32f403a", "n32g455", "n32g430", "stm32f401"];
+/// The chip families the simulated chip has a model of on a serial port of the board (the RP2040: on its UART0, an SKR
+/// Pico on a Raspberry Pi's header).
+const ON_SERIAL: &[&str] = &["gd32f303", "gd32e230", "at32f403a", "n32g455", "n32g430", "stm32f401", "rp2040"];
 /// ... and on USB alone (klipper_sim_usb.c.inc).
 const ON_USB: &[&str] = &["stm32f103", "at32f415", "rp2040", "stm32f446", "stm32g0b1"];
 /// ... and on a CAN bus, by the canbus_uuid printer.cfg names (klipper_sim_can.c.inc; F5's generic boards: the EBB36).
@@ -287,13 +288,13 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
         if !ON_CAN.contains(&family) {
             return Err(format!("chip \"{name}\" ({family}) is on CAN: only the STM32G0B1 and STM32F446 can be simulated there yet"));
         }
-    } else if ON_USB.contains(&family) {
+    } else if ON_USB.contains(&family) && (on_usb || !ON_SERIAL.contains(&family)) {
         if !on_usb {
             return Err(format!("chip \"{name}\" ({family}) is not on USB: only on its USB port can it be simulated yet"));
         }
     } else if !ON_SERIAL.contains(&family) && !creator5 && !k3 {
         // (the AT32F403A: the Snapmaker U1's main chip, on a UART; its USB port stays the firmware's CAN bridge)
-        return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, the K3's mainboard chip, the U1's AT32F403A, and the STM32F103, AT32F415 and RP2040 on USB"));
+        return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, the K3's mainboard chip, the U1's AT32F403A, the STM32F103 and AT32F415 on USB, and the RP2040 on USB or a UART"));
     } else if !serial.starts_with("/dev/ttyS") && !serial.starts_with("/dev/ttyAMA") {
         return Err(format!("chip \"{name}\" is not on one of the board's serial ports: only those can be simulated yet"));
     }
@@ -734,6 +735,13 @@ mod tests {
             .contains("not on USB"));
         let usb = json!({"mcus": [{"name": "mcu", "family": "gd32f303", "serial": "/dev/ttyACM0", "firmware": "a.bin"}]});
         assert!(can_simulate(&usb["mcus"][0]).unwrap_err().contains("serial ports"));
+        // an RP2040 on USB (an Eddy, an SKR Pico on a cable) or on its UART0 (an SKR Pico on a Pi's header); not on CAN
+        for serial in ["/dev/serial/by-id/usb-Klipper_rp2040_4550357128922FAC-if00", "/dev/ttyAMA0", "/dev/ttyS1"] {
+            assert!(can_simulate(&json!({"name": "mcu", "family": "rp2040", "serial": serial, "firmware": "a.uf2"})).is_ok(), "{serial}");
+        }
+        assert!(can_simulate(&json!({"name": "mcu", "family": "rp2040", "serial": "/dev/ttyUSB0", "firmware": "a.uf2"}))
+            .unwrap_err()
+            .contains("serial ports"));
         assert!(is_setting("chips") && is_setting("chip.mcu") && !is_setting("chip") && !is_setting("cfs"));
     }
 

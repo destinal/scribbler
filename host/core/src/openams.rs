@@ -494,7 +494,7 @@ pub fn start_args(m: &Machine, run: &Path, usb_chips: usize, say: &dyn Fn(&str))
         return Vec::new();
     };
     let can = board.can_bus().map(|(_, p)| p.to_string());
-    let Some(port) = board.usb_sockets().into_iter().skip(usb_chips).find(|p| Some(p.to_string()) != can) else {
+    let Some(port) = board.usb_sockets_with(&m.meta["settings"]).into_iter().skip(usb_chips).find(|p| Some(p.to_string()) != can) else {
         say("the Cortex Bridge is not plugged in at this start: no USB socket is free");
         return Vec::new();
     };

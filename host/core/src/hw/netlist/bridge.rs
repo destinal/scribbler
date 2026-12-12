@@ -512,8 +512,9 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 Some(file) => fw.join(file).is_file().then(|| fw.join(file)),
                 None => c.firmware.as_deref().and_then(|prefix| crate::cfg::newest_firmware(fw, prefix)),
             };
-            // (a chip whose board names no firmware - a board that is only a chip: the file given under its name)
-            if c.firmware.is_none() && c.firmware_file.is_none() {
+            // (a chip whose board names no firmware - a board that is only a chip - or whose maker's file is not there - a
+            // K1 mainboard on a Raspberry Pi, with your own Klipper build: the file given under its name when the printer was made)
+            if found.is_none() {
                 found = super::unknown::own_firmware(fw, &c.id);
             }
             // nothing for this chip in the package: another chip's firmware in its place, where its board says whose

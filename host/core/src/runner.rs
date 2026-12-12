@@ -1228,7 +1228,7 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
             let port = board
                 .usb_port(&c.name)
                 .map(str::to_string)
-                .or_else(|| board.usb_sockets().get(port).map(|p| p.to_string()))
+                .or_else(|| board.usb_sockets_with(s.settings).get(port).map(|p| p.to_string()))
                 .unwrap_or_else(|| (port + 1).to_string());
             add(&format!("scribbler-usb-chip,chardev=usb-{},bus={bus},port={port}", c.name));
         }

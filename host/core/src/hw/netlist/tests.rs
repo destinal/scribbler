@@ -1516,6 +1516,10 @@ fn the_creator_5_s_parts_drive_the_description() {
     let (m, _) = read_text(&text, &Defs::library()).unwrap();
     let r = bridge::lower(&m, &Defs::library(), Some(&empty), None).err().unwrap();
     assert!(r[0].starts_with("boards.eboard: chip eboard has no firmware (eBoard.hex) in "), "{r:?}");
+    // ... unless a file was given under the chip's own name when the printer was made (your own build for the board)
+    std::fs::write(empty.join("eboard.bin"), b"\0").unwrap();
+    let r = bridge::lower(&m, &Defs::library(), Some(&empty), None).err().unwrap();
+    assert!(!r.iter().any(|l| l.starts_with("boards.eboard:")) && r.iter().any(|l| l.starts_with("boards.main:")), "{r:?}");
     // the motors the chip drives itself: the current is the firmware's, the motor's figures the part's
     let t = text.replace("\"ohm\": 1.7", "\"ohm\": 2.5");
     assert_eq!(

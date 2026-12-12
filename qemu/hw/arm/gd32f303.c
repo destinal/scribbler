@@ -3713,6 +3713,25 @@ uint32_t gd32_load_image(GD32State *s, const char *file, uint32_t raw_at)
     return lowest;
 }
 
+/* the USART's line to the printer's computer: the wire, its queue and its timing */
+static void usart_line_init(GD32State *s, Chardev *line)
+{
+    qemu_chr_fe_init(&s->chr, line, &error_abort);
+    s->us_tx_bh = qemu_bh_new(usart_tx_bh, s);
+    s->us_sh_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_shift, s);
+    s->us_rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_rx_timer, s);
+    s->hq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_hold_timer, s);
+    s->hq_off = g_strcmp0(scribbler_getenv("LINE_HOLD"), "0") == 0;
+    s->us_rt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_rt_expired, s);
+    qemu_chr_fe_set_handlers(&s->chr, usart_can_receive, usart_receive, NULL, NULL, s, NULL, true);
+}
+
+void gd32_sim_line(GD32State *s, Chardev *line, uint32_t clk)
+{
+    s->us_clk = clk;
+    usart_line_init(s, line);
+}
+
 void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family, Chardev *usart1)
 {
     bool e230 = family == GD32_E230, h737 = family == GD32_H737;
@@ -3881,14 +3900,7 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
          */
         icount_idle_catch_up = !scribbler_getenv("IDLE_CATCHUP") || atoi(scribbler_getenv("IDLE_CATCHUP")) != 0;
     }
-    qemu_chr_fe_init(&s->chr, usart1, &error_abort);
-    s->us_tx_bh = qemu_bh_new(usart_tx_bh, s);
-    s->us_sh_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_shift, s);
-    s->us_rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_rx_timer, s);
-    s->hq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_hold_timer, s);
-    s->hq_off = g_strcmp0(scribbler_getenv("LINE_HOLD"), "0") == 0;
-    s->us_rt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_rt_expired, s);
-    qemu_chr_fe_set_handlers(&s->chr, usart_can_receive, usart_receive, NULL, NULL, s, NULL, true);
+    usart_line_init(s, usart1);
     if (s->lines_path && (s->lines_supply || s->lines_nrst)) {
         gd32_lines_init(s);                 /* the board's supply switch and reset line (the K1 family's) */
     }

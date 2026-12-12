@@ -1026,9 +1026,12 @@ static void sim_chip_init(BoardState *s)
     size_t fw_len;
     KsHw mine = hw;
 
-    /* a chip whose only line is its USB port (an STM32F103: the SV08's; an AT32F415: a U1 head) is simulated on that port */
+    /*
+     * a chip whose only line is its USB port (an STM32F103: the SV08's; an AT32F415: a U1 head) is simulated on that port;
+     * an RP2040 too, unless its line is its UART0 (an SKR Pico on a Raspberry Pi's header: gd32_sim_line())
+     */
     bool on_can = s->can_id && *s->can_id;
-    bool on_usb = (s->d->stm32[s->chip] || s->d->at32[s->chip] == AT32_F415 || s->rp) && !on_can;
+    bool on_usb = (s->d->stm32[s->chip] || s->d->at32[s->chip] == AT32_F415 || (s->rp && !s->d->rp2040_wired[s->chip])) && !on_can;
 
     if (s->d->at32[s->chip] == AT32_F415 && !on_usb) {
         error_report("sim: chip \"%s\" is of a kind that has no simulated model yet (the K1 family's chips have, those on USB, the Creator 5's, the K3's mainboard and the U1's)", name);

@@ -2085,10 +2085,16 @@ impl Machine {
                 self.meta["settings"][k] = v.clone();
             } else if k == "usb_hub" {
                 // the hub on the board in front of its USB port (boards.json "usb": {"hub"}); from the next start
-                if self.board().map(|b| b.usb_hub().is_none()).unwrap_or(true) {
-                    bail!("usb_hub: only on the boards whose one USB port has a hub on the board (the K1 family, the Nebula Pad)");
+                // (the Zero 2 W: a hub a person puts in its port, or none)
+                let board = self.board().ok();
+                if board.as_ref().and_then(|b| b.usb_hub()).is_none() {
+                    bail!("usb_hub: only on the boards whose one USB port has a hub on the board (the K1 family, the Nebula Pad) and on the Raspberry Pi Zero 2 W");
                 }
-                if !matches!(v.as_str(), Some("usb2" | "usb1")) {
+                if board.is_some_and(|b| !b.usb_hub_sockets().is_empty()) {
+                    if !matches!(v.as_str(), Some("usb2" | "usb1" | "none")) {
+                        bail!("usb_hub: usb2 (a USB 2.0 hub in the port, high speed), usb1 (a USB 1.1 hub: everything on it at full speed, 12 Mb/s) or none (the board plugged straight in; the default)");
+                    }
+                } else if !matches!(v.as_str(), Some("usb2" | "usb1")) {
                     bail!("usb_hub: usb2 (a USB 2.0 hub: high speed, as on the board; the default) or usb1 (a USB 1.1 hub: everything on the socket at full speed, 12 Mb/s, as with a slow hub in between)");
                 }
                 self.meta["settings"][k] = v.clone();

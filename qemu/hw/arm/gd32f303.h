@@ -288,6 +288,12 @@ bool gd32_can_receive(GD32State *s, const BxCanFrame *f);
 uint8_t *gd32_flash(GD32State *s);  /* the flash's contents, from 0x08000000 */
 
 void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family, Chardev *usart);
+/*
+ * A chip of another kind (an RP2040, rp2040.c, which never calls gd32_init()) simulated on a serial wire:
+ * its model's bytes go over this USART model's line, with its timing, the divider reckoned from clk, the
+ * clock of the chip's UART (gd32_sim_baud()).  Before gd32_sim().
+ */
+void gd32_sim_line(GD32State *s, Chardev *line, uint32_t clk);
 /* Klipper firmware as Creality ships it: the application, started the way their boot loader does */
 void gd32_load_app(GD32State *s, const char *file);
 /*

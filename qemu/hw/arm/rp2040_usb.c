@@ -18,6 +18,20 @@
  * STALL when its STALL bit is set (EP0: and armed in EP_STALL_ARM, which a SETUP clears).
  * A SETUP is always taken: into 0x000, SIE_STATUS.SETUP_REC.
  *
+ * The cable's other end answers its guest's tokens from what the chip last said each endpoint
+ * would answer (usb_chip_link.h), so it could send a control transfer's data stage the moment the
+ * chip has seen the SETUP - in no time of the chip's.  On the wire the next token for EP0 comes no
+ * sooner than the SETUP transaction ends: token, eight bytes and their handshake, about 165 bit
+ * times at full speed (SETUP_WIRE_NS).  Until then EP0's state is not told: the firmware has that
+ * long, as on a real bus, to take the SETUP and arm EP0 for what follows.  Counted in the chip's
+ * own work where the emulator counts instructions (-icount): the processor has run what it runs
+ * at 200 MHz in that time, or it has woken for the interrupt and gone back to sleep - a sleeping
+ * processor's clock runs with the host's, and waking it can take longer than the wire does.
+ * (Klipper leaves EP0 OUT armed between transfers and re-arms it when it reads a SETUP: a data
+ * stage that came at once was taken into the old buffer, then dropped by that re-arming, and
+ * Klipper waited for it with its SETUP interrupt off - its control transfers failed, and after a
+ * host's reboot it never answered.)
+ *
  * ---- registers (0x50110000; +0x1000 XOR, +0x2000 SET, +0x3000 CLEAR) ----
  *   0x00 ADDR_ENDP (kept: the cable is the one device's), 0x40 MAIN_CTRL (0 CONTROLLER_EN),
  *   0x4c SIE_CTRL (16 PULLUP_EN), 0x50 SIE_STATUS (19 BUS_RESET, 17 SETUP_REC, 16 CONNECTED,
@@ -34,6 +48,9 @@
  */
 #include "qemu/osdep.h"
 #include "qemu/log.h"
+#include "qemu/timer.h"
+#include "exec/icount.h"
+#include "hw/core/cpu.h"
 #include "qapi/error.h"
 #include "hw/core/irq.h"
 #include "chardev/char-fe.h"
@@ -50,6 +67,9 @@
 #define SIE_SETUP_REC   (1u << 17)
 #define SIE_BUS_RESET   (1u << 19)
 #define SIE_W1C         0xff0e0c12u         /* the bits a 1 written clears */
+
+#define SETUP_WIRE_NS   14000               /* a SETUP transaction at full speed: ~165 bits at 12 Mb/s */
+#define SETUP_WIRE_INSNS (SETUP_WIRE_NS * (RP2040_HZ / 1000000) / 1000)    /* ... and the processor's instructions in it */
 
 #define INT_BUFF_STATUS (1u << 4)
 #define INT_VBUS        (1u << 11)
@@ -75,6 +95,9 @@ struct Rp2040Usb {
     uint8_t told_len[16];
     UclParser parser;
     unsigned dropped;
+    bool ep0_quiet;                         /* EP0's state is not told: the SETUP is still on the wire */
+    int64_t ep0_quiet_from;                 /* ... since this instruction count (icount) */
+    QEMUTimer *ep0_quiet_timer;
 };
 
 static uint32_t ep_control(Rp2040Usb *u, unsigned ep, bool out)
@@ -160,6 +183,10 @@ static void usb_tell(Rp2040Usb *u)
         uint8_t body[UCL_MAX_BODY] = { u->gen, u->seen[ep], u->seen[ep] >> 8, UCL_NAK, UCL_NAK };
         unsigned len = 5;
 
+        if (ep == 0 && u->ep0_quiet) {
+            continue;                       /* (told when the SETUP has left the wire: ep0_quiet_end()) */
+        }
+
         body[3] = ep_answer(u, ep, true);
         body[4] = ep_answer(u, ep, false);
         if (body[4] == UCL_VALID) {
@@ -219,8 +246,34 @@ static void usb_alive(Rp2040Usb *u, bool anew)
     }
 }
 
+static void ep0_quiet_end(void *opaque)
+{
+    Rp2040Usb *u = opaque;
+
+    if (icount_enabled()) {
+        int64_t ran = icount_get_raw() - u->ep0_quiet_from;
+
+        if (ran < SETUP_WIRE_INSNS && !(ran > 0 && CPU(u->chip->armv7m.cpu)->halted)) {
+            /* the processor has not been at it for that long yet (asleep until its emulator ran it) */
+            timer_mod(u->ep0_quiet_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 1000);
+            return;
+        }
+    }
+    u->ep0_quiet = false;
+    usb_tell(u);
+}
+
+static void ep0_quiet_start(Rp2040Usb *u)
+{
+    u->ep0_quiet = true;
+    u->ep0_quiet_from = icount_enabled() ? icount_get_raw() : 0;
+    timer_mod(u->ep0_quiet_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + SETUP_WIRE_NS);
+}
+
 static void bus_reset(Rp2040Usb *u, uint8_t gen)
 {
+    u->ep0_quiet = false;
+    timer_del(u->ep0_quiet_timer);
     memset(u->sel, 0, sizeof(u->sel));
     memset(u->seen, 0, sizeof(u->seen));
     memset(u->told_len, 0, sizeof(u->told_len));
@@ -256,6 +309,7 @@ static void cable_message(Rp2040Usb *u, char type, unsigned ep, const uint8_t *b
             memcpy(u->dpram, body, 8);
             u->sie_status |= SIE_SETUP_REC;
             u->stall_arm = 0;
+            ep0_quiet_start(u);
         }
         break;
     case 'O':
@@ -413,6 +467,8 @@ void rp2040_usb_reset(Rp2040Usb *u)
     u->stall_arm = u->muxing = u->pwr = u->inte = u->intf = 0;
     memset(u->other, 0, sizeof(u->other));
     memset(u->sel, 0, sizeof(u->sel));
+    u->ep0_quiet = false;
+    timer_del(u->ep0_quiet_timer);
     u->off = false;
     usb_alive(u, false);
     usb_irq(u);
@@ -444,6 +500,7 @@ Rp2040Usb *rp2040_usb_new(GD32State *s, Chardev *usb, qemu_irq irq)
     u->chip = s;
     u->irq = irq;
     u->held = true;
+    u->ep0_quiet_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ep0_quiet_end, u);
     if (usb) {
         qemu_chr_fe_init(&u->chr, usb, &error_fatal);
         qemu_chr_fe_set_handlers(&u->chr, cable_can_receive, cable_receive, cable_event, NULL, u, NULL, true);

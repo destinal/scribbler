@@ -33,6 +33,13 @@
  *   - The Wi-Fi chip on the Arasan controller (wifi=, pi3b_wifi), the ASB in front of V3D/ISP/H.264
  *     (pi3b_asb), and the card slot back on the SD host controller at every reset (pi3b_reset).
  *   - raspi02w-scribbler: the Raspberry Pi Zero 2 W (512 MB, no LAN9514, the 43436P Wi-Fi chip).
+ *     usb-hub=usb2|usb1|none: a four-port hub in its one USB port, as people plug in for more than
+ *     one device (usb2: a USB 2.0 high-speed one, scribbler-usb2-hub; usb1: QEMU's USB 1.1 usb-hub);
+ *     its sockets are "1.1" ... "1.4".  The default, none: whatever goes in the port is plugged
+ *     straight in ("1").
+ *
+ *   - The PL011 is a chip's line ("lossless", pl011.c): while the Pi has the port closed, what
+ *     the board sends is lost, as on the wire, instead of holding the board's emulator up.
  *
  * Not modelled here: the 40-pin header's UART routing by GPIO14/15's function (the PL011 is the
  * first -serial, the mini UART the second, as in raspi3b), GPIO inputs and their interrupts,
@@ -111,6 +118,8 @@ struct Pi3bState {
     /* the Wi-Fi chip (wifi=): its name, and the line its "host wake" would be on (not wired on these boards) */
     char *wifi;
     qemu_irq wifi_wake;
+    /* the Zero 2 W: a hub in its one USB port (usb-hub=) */
+    char *usb_hub;
     /* the AXI bridges in front of V3D, ISP and H.264 (the ASB) */
     MemoryRegion asb;
     uint32_t asb_ctrl[8];
@@ -510,6 +519,31 @@ static bool pi3b_zero2w(Pi3bState *s)
     return RASPI_BASE_MACHINE_GET_CLASS(s)->board_rev == PI02W_BOARD_REV;
 }
 
+/* a hub a person put in the Zero 2 W's one USB port (usb-hub=): four sockets, "1.1" to "1.4" */
+static void pi3b_usb_hub(Pi3bState *s)
+{
+    BCMSocPeripheralBaseState *ps = BCM_SOC_PERIPHERALS_BASE(&s->soc.peripherals);
+    USBDevice *hub;
+    bool usb1;
+
+    if (!s->usb_hub || !strcmp(s->usb_hub, "none")) {
+        return;
+    }
+    if (!pi3b_zero2w(s)) {
+        error_report("usb-hub=%s: only on the Zero 2 W (the Pi 3B's port has its LAN9514's hub)", s->usb_hub);
+        exit(1);
+    }
+    usb1 = !strcmp(s->usb_hub, "usb1");
+    if (!usb1 && strcmp(s->usb_hub, "usb2")) {
+        error_report("usb-hub=%s: usb2, usb1 or none", s->usb_hub);
+        exit(1);
+    }
+    hub = USB_DEVICE(qdev_new(usb1 ? "usb-hub" : "scribbler-usb2-hub"));
+    qdev_prop_set_string(DEVICE(hub), "port", "1");
+    qdev_prop_set_uint32(DEVICE(hub), "ports", 4);
+    usb_realize_and_unref(hub, &ps->dwc2.bus, &error_fatal);
+}
+
 static void pi3b_init(MachineState *machine)
 {
     Pi3bState *s = PI3B_MACHINE(machine);
@@ -534,6 +568,8 @@ static void pi3b_init(MachineState *machine)
     object_initialize_child(OBJECT(machine), "soc", soc, TYPE_BCM2837);
     ps = BCM_SOC_PERIPHERALS_BASE(&soc->peripherals);
     object_property_set_uint(OBJECT(soc), "vcram-size", (uint64_t)s->gpu_mem * MiB, &error_fatal);
+    /* the PL011 on the header's GPIO14/15: a controller board's line, which a port nobody has open does not hold up (pl011.c) */
+    object_property_set_bool(OBJECT(&ps->uart0), "lossless", true, &error_fatal);
     qdev_connect_clock_in(DEVICE(&ps->aux), "clk", qdev_get_clock_out(DEVICE(&ps->cprman), "vpu-out"));
 
     raspi_base_machine_init(machine, &soc->parent_obj);
@@ -545,6 +581,7 @@ static void pi3b_init(MachineState *machine)
     if (!pi3b_zero2w(s)) {
         pi3b_lan9514(s);            /* (the Zero 2 W has no Ethernet and no hub: its one USB port is the SoC's) */
     }
+    pi3b_usb_hub(s);
     pi3b_spi_accel(s);
 }
 
@@ -585,6 +622,19 @@ static void pi3b_set_wifi(Object *obj, const char *value, Error **errp)
 
     g_free(s->wifi);
     s->wifi = g_strdup(value);
+}
+
+static char *pi3b_get_usb_hub(Object *obj, Error **errp)
+{
+    return g_strdup(PI3B_MACHINE(obj)->usb_hub);
+}
+
+static void pi3b_set_usb_hub(Object *obj, const char *value, Error **errp)
+{
+    Pi3bState *s = PI3B_MACHINE(obj);
+
+    g_free(s->usb_hub);
+    s->usb_hub = g_strdup(value);
 }
 
 static char *pi3b_get_firmware(Object *obj, Error **errp)
@@ -644,6 +694,9 @@ static void pi02w_class_init(ObjectClass *oc, const void *data)
     rmc->board_rev = PI02W_BOARD_REV;
     raspi_machine_class_common_init(mc, rmc->board_rev);
     mc->desc = "Raspberry Pi Zero 2 W as a printer's computer (scribbler)";
+    object_class_property_add_str(oc, "usb-hub", pi3b_get_usb_hub, pi3b_set_usb_hub);
+    object_class_property_set_description(oc, "usb-hub",
+        "a four-port hub in the USB port (sockets 1.1 to 1.4): usb2 (high speed), usb1 (QEMU's full-speed one) or none (the default)");
 }
 
 static const TypeInfo pi3b_types[] = {

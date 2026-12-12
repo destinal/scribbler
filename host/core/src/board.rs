@@ -509,6 +509,23 @@ impl Board {
         self.v["chips"]["usb"]["sockets"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).collect()
     }
 
+    /// The free USB sockets as the printer's settings have them: those of a hub a person put in the
+    /// board's port (`usb_hub_sockets`, where the setting usb_hub fits one), else the board's own.
+    pub fn usb_sockets_with(&self, settings: &Value) -> Vec<&str> {
+        let hub = self.usb_hub_sockets();
+        if !hub.is_empty() && matches!(settings["usb_hub"].as_str(), Some("usb2" | "usb1")) {
+            return hub;
+        }
+        self.usb_sockets()
+    }
+
+    /// The sockets of a hub a person can put in the board's one USB port, where the board has none
+    /// of its own ("usb": {"hub": "none", "hub_sockets": ["1.1", ...]}: the Raspberry Pi Zero 2 W);
+    /// the setting usb_hub=usb2|usb1 fits it.
+    pub fn usb_hub_sockets(&self) -> Vec<&str> {
+        self.v["usb"]["hub_sockets"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).collect()
+    }
+
     /// Chips whose line to Klipper is a UART and that have their USB port plugged into the board
     /// as well ("chips": {"usb_also": {"mcu": {"bus": ..., "port": ...}}}: the U1's main chip, whose
     /// USB port says which firmware it has): (chip, bus, port).
@@ -543,7 +560,8 @@ impl Board {
     /// The hub on the board in front of its one USB port ("usb": {"hub": "usb2"}: the X2000E
     /// boards - Creality's udev rules name their devices 1-1.N): the kind the emulator puts there
     /// unless the printer's setting usb_hub says otherwise. usb2: a USB 2.0 high-speed hub
-    /// (scribbler-usb2-hub), as the board has; usb1: QEMU's USB 1.1 full-speed one.
+    /// (scribbler-usb2-hub), as the board has; usb1: QEMU's USB 1.1 full-speed one; none: no hub on
+    /// the board, one can be put in its port (`usb_hub_sockets`).
     pub fn usb_hub(&self) -> Option<&str> {
         self.v["usb"]["hub"].as_str()
     }
@@ -691,5 +709,22 @@ mod tests {
         assert_eq!(at("creator5", None).unwrap()["as_built"], 90);
         // machines that cannot turn their picture
         assert!(at("h616", None).is_none() && at("rk3562", None).is_none());
+    }
+
+    /// The Zero 2 W's one USB port: the board plugged straight in, or a hub put there (usb_hub) with four sockets;
+    /// the Pi 3B's sockets are its LAN9514's whatever the setting says.
+    #[test]
+    fn a_hub_in_the_zero_2_ws_port() {
+        let zero = Board::of("rpi3", Some("zero2w")).unwrap();
+        let hub = |kind: &str| serde_json::json!({"usb_hub": kind});
+        assert_eq!(zero.usb_hub(), Some("none"));
+        assert_eq!(zero.usb_sockets_with(&serde_json::json!({})), ["1"]);
+        assert_eq!(zero.usb_sockets_with(&hub("none")), ["1"]);
+        assert_eq!(zero.usb_sockets_with(&hub("usb2")), ["1.1", "1.2", "1.3", "1.4"]);
+        assert_eq!(zero.usb_sockets_with(&hub("usb1")).len(), 4);
+        let pi3 = Board::of("rpi3", None).unwrap();
+        assert!(pi3.usb_hub().is_none() && pi3.usb_hub_sockets().is_empty());
+        assert_eq!(pi3.usb_sockets_with(&hub("usb2")), ["1.2", "1.3", "1.4", "1.5"]);
+        assert_eq!(Board::by_id("k1").unwrap().usb_sockets_with(&hub("usb1")), Board::by_id("k1").unwrap().usb_sockets());
     }
 }
