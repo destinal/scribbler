@@ -299,6 +299,33 @@ impl Forwards {
         anyhow::bail!("no port of this computer could be forwarded to the printer's {guest_port}")
     }
 
+    /// Whether the printer is on its network now: its Wi-Fi chip has joined a network (the T113
+    /// machine's "wifi-aps"). A board without that has its network while its emulator runs; an
+    /// emulator that does not answer (stopped, starting again) has none.
+    fn network_up(&mut self) -> bool {
+        for _ in 0..2 {
+            if self.qmp.is_none() {
+                match Qmp::connect(&self.end, Duration::from_secs(2)) {
+                    Ok(q) => {
+                        // (a new emulator: none of the old one's forwards)
+                        self.qmp = Some(q);
+                        self.page = None;
+                        self.calls.clear();
+                    }
+                    Err(_) => return false,
+                }
+            }
+            let q = self.qmp.as_mut().expect("connected");
+            match q.cmd("qom-get", serde_json::json!({"path": "/machine", "property": "wifi-aps"})) {
+                Ok(v) => return v.as_str().and_then(|w| serde_json::from_str::<Value>(w).ok()).is_none_or(|w| !w["joined"].is_null()),
+                // (no such property: a board without a Wi-Fi chip of ours)
+                Err(_) if q.cmd("query-status", serde_json::json!({})).is_ok() => return true,
+                Err(_) => self.qmp = None,
+            }
+        }
+        false
+    }
+
     fn page(&mut self) -> anyhow::Result<u16> {
         if self.qmp.is_none() || self.page.is_none() {
             // (a new connection clears what the old emulator had)
@@ -324,23 +351,72 @@ impl Forwards {
 /// Serves the page's port on this computer (`port`, 127.0.0.1) for the printer whose run's
 /// monitor is `end`, `guest` its address: in a thread of its own, for as long as this program
 /// runs (a board that restarts keeps it; the forwards are made again on its new emulator).
-/// What it does is written to `log`.
+/// While the printer is not on its network (its Wi-Fi has not joined one yet, its emulator is
+/// starting again) nothing listens there: a browser's connection is refused at once, as when the
+/// printer is off, instead of waiting for a printer that cannot answer. What it does is written
+/// to `log`: the network coming and going, the calls, and connections that ended in trouble.
 pub fn serve(end: Endpoint, port: u16, guest: String, log: PathBuf) -> anyhow::Result<()> {
     static SERVING: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     if SERVING.get().is_some() {
         return Ok(());
     }
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    // (the port is checked once here: a start that cannot have it says so)
+    drop(TcpListener::bind(("127.0.0.1", port))?);
     let _ = SERVING.set(());
     let fw = Arc::new(Mutex::new(Forwards { end, guest, log, qmp: None, page: None, calls: VecDeque::new() }));
     std::thread::spawn(move || {
-        for c in listener.incoming().flatten() {
-            let fw = fw.clone();
-            std::thread::spawn(move || {
-                if let Err(e) = pass(c, &fw) {
-                    fw.lock().unwrap_or_else(|p| p.into_inner()).note(&format!("a connection ended: {e}"));
+        fn lock(fw: &Mutex<Forwards>) -> std::sync::MutexGuard<'_, Forwards> {
+            fw.lock().unwrap_or_else(|p| p.into_inner())
+        }
+        let mut listener: Option<TcpListener> = None;
+        let mut asked = std::time::Instant::now() - Duration::from_secs(10);
+        let mut was_up = None;
+        loop {
+            // the printer's network, looked at every second
+            if asked.elapsed() >= Duration::from_secs(1) {
+                asked = std::time::Instant::now();
+                let up = lock(&fw).network_up();
+                if up && listener.is_none() {
+                    match TcpListener::bind(("127.0.0.1", port)).and_then(|l| l.set_nonblocking(true).map(|_| l)) {
+                        Ok(l) => listener = Some(l),
+                        Err(e) => lock(&fw).note(&format!("the page's port {port} could not be opened: {e}")),
+                    }
+                } else if !up {
+                    listener = None;
                 }
-            });
+                if was_up != Some(up) {
+                    was_up = Some(up);
+                    lock(&fw).note(if up {
+                        "the printer is on its network: the page's port takes connections"
+                    } else {
+                        "the printer is not on its network: the page's port refuses connections until it is"
+                    });
+                }
+            }
+            let Some(l) = &listener else {
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            };
+            match l.accept() {
+                Ok((c, _)) => {
+                    let _ = c.set_nonblocking(false);
+                    let fw = fw.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = pass(c, &fw) {
+                            // (a browser closes connections as it likes - a reload, a tab closed: not news)
+                            let ordinary = e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                                use std::io::ErrorKind::*;
+                                matches!(e.kind(), ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof)
+                            });
+                            if !ordinary {
+                                lock(&fw).note(&format!("a connection ended: {e}"));
+                            }
+                        }
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => std::thread::sleep(Duration::from_millis(250)),
+            }
         }
     });
     Ok(())

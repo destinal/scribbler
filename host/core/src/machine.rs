@@ -1535,7 +1535,12 @@ impl Machine {
             s["screen_note"] = json!(n);
         }
         // what really answers on its network while it runs (`services`), and its ports added since GUEST_PORTS
-        s["net_more"] = self.meta["net_more"].clone();
+        // (only those it uses now: not the WebRTC page's of a browser live view switched off since)
+        s["net_more"] = if self.meta["net_more"].is_object() {
+            Value::Object(self.net_more().into_iter().map(|(g, p)| (g.to_string(), json!(p))).collect())
+        } else {
+            Value::Null
+        };
         if running {
             if let Some(v) = self.services(false) {
                 s["services"] = v;
@@ -2230,6 +2235,17 @@ impl Machine {
                     bail!("{k}: only on the printers whose camera page is WebRTC (the Hi, the Ender-3 V4, the K2 and K3 families, the SPARKX i7 and i8)");
                 }
                 let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
+                if v == "off" {
+                    // (its port of this computer goes with it, unless the setting `ports` wants the printer's 8000 too)
+                    let page = crate::liveview::GUEST_PORT;
+                    let kept = MORE_GUEST_PORTS.contains(&page)
+                        || self.meta["settings"]["ports"].as_array().into_iter().flatten().any(|p| p.as_u64() == Some(page as u64));
+                    if !kept {
+                        if let Some(o) = self.meta["net_more"].as_object_mut() {
+                            o.remove(&page.to_string());
+                        }
+                    }
+                }
                 self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
             } else if k == "fast_restart" {
                 // LESS FAITHFUL, opt-in: Creality's loader in the chips skips its 16 s after a reset the chip's own program
