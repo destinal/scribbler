@@ -658,7 +658,14 @@ pub fn preview(m: &crate::machine::Machine, kit_id: &str, args: &[(String, Strin
                           "label": p["label"], "on": p["on"], "choices": choices, "set": p["set"], "run": p["run"],
                           "takes": !was.is_null(), "guessed": guessed}));
     }
-    Ok(json!({"kit": kit_id, "name": k["name"], "parts": parts, "note": mark["note"], "lines": lines, "params": k["params"]}))
+    let mut out = json!({"kit": kit_id, "name": k["name"], "parts": parts, "note": mark["note"], "lines": lines, "params": k["params"]});
+    // OpenAMS's: the bridge's serial number, and what each model's bays start with
+    if kit_id == crate::openams::KIT {
+        out["bridge_serial"] = json!(crate::openams::bridge_serial(&m.id));
+        out["spools"] = json!({"ams1": crate::openams::kit_spools("ams1"), "ams2": crate::openams::kit_spools("ams2"),
+                               "ams_ht": crate::openams::kit_spools("ams_ht")});
+    }
+    Ok(out)
 }
 
 /// `hw ID remove-kit KIT`: the parts that came with a kit out of the file (a part of the printer's own that the

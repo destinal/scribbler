@@ -53,6 +53,8 @@ const PURGE_MIN: f32 = 1.5;
 const PA_SLACK: f64 = 0.6;
 /// Over how many mm of path the filament per mm is averaged.
 const FLOW_MM: f64 = 6.0;
+/// Pulled back further than this below the furthest, a filament has been unloaded: the next one starts afresh.
+const UNLOADED: f64 = 30.0;
 
 pub struct Model {
     path: PathBuf,
@@ -199,6 +201,15 @@ impl Model {
             if feed != 0 {
                 self.end_purge();
                 self.end_run(); // a strand is of one filament
+                                // another filament after the last was pulled far back (unloaded, as OpenAMS does with a cut, its
+                                // eject and the AMS's rewind): what the extruder pushes from here on is the new one's, even where
+                                // it stays behind the furthest the old one went
+                let other = (self.feed >> 24) & 0x7f != feed & 0x7f;
+                if let (true, Some(p), Some(top)) = (other, self.pos, self.e_max) {
+                    if top - p[4] > UNLOADED {
+                        self.e_max = Some(p[4]);
+                    }
+                }
                 self.feed = feed_word(feed, rgb);
             }
             return;
@@ -382,6 +393,19 @@ pub fn feed_of(status: &serde_json::Value, at_toolhead: i32, in_head: i32) -> (u
     (at_toolhead as u32, rgb)
 }
 
+/// OpenAMS's Cortex Bridge (the status's "ams"): the bay whose filament is at the head, as the bridge counts it
+/// (1 + 4 * unit + bay, as a filament box's slots), and its spool's colour. None: no bridge running.
+pub fn ams_feed(status: &serde_json::Value) -> Option<(u32, Option<u32>)> {
+    let live = &status["ams"]["live"];
+    let at = live["at_head"].as_i64()?;
+    if !(1..=16).contains(&at) {
+        return Some((0, None));
+    }
+    let (u, b) = (((at - 1) / 4) as usize, ((at - 1) % 4) as usize);
+    let rgb = live["units"][u]["bays"][b]["rgba"].as_str().filter(|c| c.len() == 8).and_then(|c| u32::from_str_radix(&c[..6], 16).ok());
+    Some((at as u32, rgb))
+}
+
 /// The colour of each tool head's filament as the printer itself has it: the Snapmaker U1's
 /// Klipper object print_task_config (Moonraker's objects), filament_color_rgba, "RRGGBBAA" for
 /// each head - set at its screen, by SET_PRINT_FILAMENT_CONFIG or from a spool's tag. None where
@@ -541,6 +565,35 @@ mod tests {
         let mut m = model(&lines);
         m.end_run();
         assert_eq!(m.feeds, vec![feed_word(3, Some(0xFDD835)), feed_word(1, Some(0xE53935))]);
+    }
+
+    #[test]
+    fn a_filament_loaded_after_an_unload_lays_plastic() {
+        // T0 printed, cut and pulled back 250 mm (OpenAMS's unload), T1 brought to the head, a purge, a line
+        let lines: Vec<String> = [
+            "tool 0 1 E53935",
+            "0 10 10 0.2 0 220 60",
+            "4 30 10 0.2 0.8 220 60",
+            "8 30 10 1.2 -249.2 220 60",
+            "tool 9 2 000000",
+            "10 30 10 1.2 -200 220 60",
+            "12 30 20 0.2 -199.6 220 60",
+            "16 30 30 0.2 -199.2 220 60",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut m = model(&lines);
+        m.end_run();
+        assert_eq!(m.feeds, vec![feed_word(1, Some(0xE53935)), feed_word(2, Some(0x000000))]);
+        // (the new filament pushed out standing: a purge, then the line is plastic)
+        assert!(m.purges.len() == 1 && (m.purges[0][3] - 49.2).abs() < 0.01, "{:?}", m.purges);
+        assert_eq!(m.strands.len(), 2, "{:?}", m.strands);
+        // the bridge's word for it
+        let st = json!({"ams": {"live": {"at_head": 6, "units": [{"bays": [{}, {}, {}, {}]}, {"bays": [{}, {"rgba": "00AE42FF"}]}]}}});
+        assert_eq!(ams_feed(&st), Some((6, Some(0x00AE42))));
+        assert_eq!(ams_feed(&json!({"ams": {"live": {"at_head": 0}}})), Some((0, None)));
+        assert_eq!(ams_feed(&json!({})), None);
     }
 
     #[test]

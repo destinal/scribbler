@@ -1619,19 +1619,29 @@ static char *cb_get_status(Object *obj, Error **errp)
                                   "\"online\": %s, \"configured\": %s, \"shutdown\": %s, \"armed\": %s, \"error\": \"%s\", "
                                   "\"loaded\": %d, \"op\": %d, \"follower\": %s, \"motor\": %.0f, \"odometer\": %.1f, \"out\": %d, "
                                   "\"tip\": %.1f, \"ended\": %s, \"tail\": %.1f, \"tube\": %.0f, \"frames_in\": %" PRIu64 ", \"frames_out\": %" PRIu64
+                                  ", \"motion\": %d, \"motion_fault\": %d, \"temp\": %.1f, \"rh\": %.1f, \"ah\": %.2f, \"room_c\": %.1f, "
+                                  "\"room_rh\": %.0f, \"dryer\": {\"has\": %s, \"state\": %d, \"fault\": %d, \"target\": %.1f, \"heater\": %.1f, "
+                                  "\"power\": %.2f, \"left_s\": %u, \"vent\": %d, \"fan_rpm\": %d, \"door_closed\": %s, \"rotate\": %s}"
                                   ", \"bays\": [",
                                i ? ", " : "", n->name, n->model, n->uid[0], n->uid[1], n->uid[2], n->uid[3], n->uid[4], n->uid[5],
                                n->powered ? "true" : "false", n->online ? "true" : "false", n->k->configured ? "true" : "false",
                                n->k->shutdown ? "true" : "false", o->armed ? "true" : "false", n->k->error, o->loaded,
                                o->op, o->follower ? "true" : "false", o->motor, o->odo, o->fil.out, o->fil.tip,
-                               o->fil.ended ? "true" : "false", o->fil.tail, fp_tube(&s->mux.fp, &o->fil), n->frames_in, n->frames_out);
+                               o->fil.ended ? "true" : "false", o->fil.tail, fp_tube(&s->mux.fp, &o->fil), n->frames_in, n->frames_out,
+                               ks_oams_motion_state(o), o->motion_fault, o->chamber_c, ks_oams_rh(o), o->ah, o->room_c, o->room_rh,
+                               ks_oams_dryer(o) ? "true" : "false", o->dryer_state, o->dryer_fault, o->dryer_target / 100.0, o->heater_c,
+                               o->heater_p, o->dryer_left_s, o->vent,
+                               o->dryer_state != OAMS_D_OFF && o->dryer_state != OAMS_D_FAULT && !o->fan_stalled ? 2400 : 0,
+                               o->door_closed ? "true" : "false", o->rotate ? "true" : "false");
         for (b = 0; b < o->bays; b++) {
             KsOamsBay *y = &o->bay[b];
 
             g_string_append_printf(j, "%s{\"present\": %s, \"tag\": %d, \"state\": %d, \"material\": \"%s\", \"code\": \"%s\", "
-                                      "\"rgba\": \"%08x\", \"percent\": %d, \"left_mm\": %.0f, \"jam\": %s, \"clog\": %s}",
+                                      "\"rgba\": \"%08x\", \"percent\": %d, \"left_mm\": %.0f, \"jam\": %s, \"clog\": %s, \"reading\": %s, "
+                                      "\"nozzle\": [%u, %u]}",
                                    b ? ", " : "", y->present ? "true" : "false", y->tag, y->state, y->spool.material,
-                                   y->spool.code, y->spool.rgba, y->percent, y->left_mm, y->jam ? "true" : "false", y->clog ? "true" : "false");
+                                   y->spool.code, y->spool.rgba, y->percent, y->left_mm, y->jam ? "true" : "false", y->clog ? "true" : "false",
+                                   y->reading > 0 ? "true" : "false", y->spool.nozzle_min, y->spool.nozzle_max);
         }
         g_string_append(j, "]}");
     }

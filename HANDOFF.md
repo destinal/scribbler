@@ -16429,3 +16429,29 @@ command operation in progress" while brcmfmac loads its firmware on the Pi 3B (n
 (3) brcmfmac: "invalid sdpcm_shared address" once (the model leaves the NVRAM token where firmware puts its shared
 pointer; dhd lines read it too, so not changed). (4) not run: SKR Pico on the UART, Zero + Octopus, Zero + K1 on UART,
 Creality's own K1 program with Klipper v0.14 on the Pi, a hub on the Zero's port, the GUI.
+
+## OpenAMS, stages 6 and 7: the window, and the proof on the Pi (2026-12-12, job openams4)
+
+- **GUI.** gui/filament.h (new): the printer window's "Filament units" view (a tab among the pages; the "Filament"
+  layout, offered while the status has "ams"): the bridge's line, its USB and 24 V chips (click: `bridge_usb=`,
+  `bridge=`), the path (each AMS to the splitter, Bambu's buffer with OpenAMS's 65 % arrival mark, the head, the loaded
+  filament in its colour), a card per AMS (air, dryer state, Dry…/Stop, ··· for cable/door/heater/fan/room air) and its
+  bays (spool drawn in its colour, shrinking with what is left; tag; state). A bay opens BayDialog: the spool (Bambu
+  spool with tag, another without, empty), product/material, colour, amount, and the fault buttons - all the
+  `control` words. Dry… sends `OAMS_DRYER_START OAMS=<oams_idx>`: the index is read from Klipper's configfile
+  (openams::klipper_units, FFI op "openams-klipper"), because OpenAMS numbers and names its units itself (on oams3 our
+  ams2 is its ams_ht_2, unit 4).
+- **Hardware page.** The tree nests parts on parts (bridge > buffer > AMS chain); the bridge's detail (how it's run,
+  USB identity, relay, 24 V, USB cable, the AMS chain with Unplug, Add an AMS…, Change order… = op ams-order, also
+  `hw ID ams-order ams2,ams1`), an AMS's detail, the banner "waiting for OpenAMS's relay" with the install command.
+  The Add sheet: the OpenAMS kit's last step as the mock-up (parts, four chain rows, tubes, Run: simulated only), and a
+  bridge or an AMS alone through `hw ID add`'s short forms (op add-words). nvm_hw_file_json has "openams"
+  (openams::page). Status "ams" is reported also while the printer is off.
+- **Old bug fixed on the way:** hwk::View::hostPart used operator[] on a copy of "boards" (that operator adds the key),
+  so parts on another part's port (a CFS cable's too) were never placed under it.
+- **Proof (oams3, generic Pi 3B, fast heating on):** four-colour cube (a 33-layer square, a tool change every three layers), 10 tool
+  changes = 10 cuts; four AMS on one bridge (hot plug, OpenAMS's `cortex-bridge.py config --write`, each calibrated
+  1633 mm, tool changes across all four); run-out with a spare bay in the group (coast, reload of the spare). Found and
+  fixed: plastic not laid after an unload (motion.rs), no colours for AMS filament (motion::ams_feed in the runner),
+  starved latched too early and "loaded" kept after the tail passed the hub (klipper_sim_oams.c.inc).
+- **Not done:** a second printer (CB1 or SV08: disk at 90 %); the `pi3b-openams` recipe (optional).

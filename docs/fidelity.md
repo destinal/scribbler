@@ -618,7 +618,11 @@ our own, built from C1. What the model does and what was chosen:
   without the arrival ends with ARRIVAL_ACK_TIMEOUT.
 - **Spools:** 330 m each (a 1 kg spool of 1.75 mm PLA); what leaves the AMS comes off it, and a
   spool that runs out releases its end, which the extruder draws through the tube. Once that end is
-  past the AMS's hub, the AMS can load another bay behind it.
+  past the AMS's hub, the AMS can load another bay behind it. Its hub sensor clears then, as OpenAMS's
+  run-out watch expects (it stops the follower and coasts the rest out); a follower the host leaves
+  on is reported starved (`follower_starved`) only 200 mm later (chosen). OpenAMS's own "not
+  feeding" guard (added 2026-12-03) pauses during that coast, because the encoder no longer moves:
+  RESUME goes on, and the next bay of the group is loaded.
 - **A cable pulled, the 24 V off:** the AMS is reported unreachable (`ams_link_status`), its
   operation in flight fails and nothing moves; its Klipper session goes on, since the virtual MCU
   is the bridge's.

@@ -783,7 +783,8 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      four AMS, chained in that order; one AMS 2 Pro by default), a splitter and a cutter
                                      lever. Part by part: `hw ID add openams-bridge`, `hw ID add ams-2-pro` (or ams-1,
                                      ams-ht: at the end of the chain), `hw ID add cutter-lever`. On a running printer the
-                                     bridge, and AMS units at the end of its chain, are plugged in and out at once
+                                     bridge, and AMS units at the end of its chain, are plugged in and out at once.
+                                     `hw ID ams-order ams2,ams1` cables the AMS units again in that order
   hw ID holder N X Y                 a Creator 5's tool holder N has moved to X, Y (bracket replaced or bumped). The
                                      firmware isn't told; `hw ID` shows where it thinks each holder is
   hw ID lint [--strict] [--all] [--json] | ack KEY|N|all | unack KEY|all | fix KEY|N|--all-from-config

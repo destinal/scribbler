@@ -200,6 +200,32 @@ pub fn plug(m: &Machine, name: &str, to: &str) -> anyhow::Result<Vec<String>> {
     set(m, name, &[("on".to_string(), to.to_string())])
 }
 
+/// The AMS units of the printer's Cortex Bridge plugged in again in this order, in one change: the first into the
+/// buffer's AMS port, each other into the OUT port of the one before (the Hardware page's "Change order").
+pub fn ams_order(m: &Machine, order: &[String]) -> anyhow::Result<Vec<String>> {
+    let old = file(m)?;
+    let f = crate::openams::fitted(m).ok_or_else(|| anyhow::anyhow!("Nothing was changed: this printer has no Cortex Bridge"))?;
+    let buffer =
+        f.buffer.clone().ok_or_else(|| anyhow::anyhow!("Nothing was changed: {} has no filament buffer on its BUFFER port", f.name))?;
+    let mut have: Vec<&str> = f.units.iter().map(|u| u.name.as_str()).collect();
+    let mut want: Vec<&str> = order.iter().map(String::as_str).collect();
+    have.sort_unstable();
+    want.sort_unstable();
+    if have != want {
+        anyhow::bail!("Nothing was changed: the new order names each AMS of the chain once ({})", have.join(", "));
+    }
+    let mut text = old.clone();
+    let mut said = Vec::new();
+    for (i, name) in order.iter().enumerate() {
+        let on = if i == 0 { format!("{buffer}.AMS") } else { format!("{}.OUT", order[i - 1]) };
+        if f.units.iter().position(|u| u.name == *name) != Some(i) {
+            said.push(format!("{name}: on {on}"));
+        }
+        text = jsonc::set(&text, &format!("parts.{name}.on"), &serde_json::json!(on)).map_err(at)?;
+    }
+    write(m, &old, &text, said)
+}
+
 /// `hw ID add NAME = TYPE on WHERE [key=value ...]`: a part in the one-line form, written as a
 /// line of its own after the last part.
 pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {

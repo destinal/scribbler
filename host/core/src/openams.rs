@@ -910,6 +910,77 @@ pub fn report(m: &Machine) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// What the Hardware page shows of the bridge (null: none): the chain as the file has it, and what the running
+/// bridge says of the link (only what changes rarely: the page compares what it reads).
+/// {"bridge", "serial", "buffer", "running", "plugged" (in the running board's USB), "power" (24 V), "relay":
+/// "connected" | "open" (the port is open, nothing said yet) | "none" | "" (off), "spools" (the kit's default per
+/// model), "units": [{"name", "model", "is", "family", "uid", "serial", "bays", "tube", "state": "online" |
+/// "configured" | "offline" | "unplugged" | "shutdown" | "" (off), "error"}], "max"}
+pub fn page(m: &Machine) -> Value {
+    let Some(f) = fitted(m) else { return Value::Null };
+    let running = m.running();
+    let st = if running { live(m, &f.name) } else { None };
+    let relay = match &st {
+        Some(s) if s["session"] == true && s["spoke"] == true => "connected",
+        Some(s) if s["session"] == true => "open",
+        Some(_) => "none",
+        None => "",
+    };
+    let units: Vec<Value> = f
+        .units
+        .iter()
+        .map(|u| {
+            let su = st.as_ref().and_then(|s| s["units"].as_array()?.iter().find(|x| x["name"] == u.name.as_str()).cloned());
+            let state = match &su {
+                Some(x) if x["powered"] != true => "unplugged",
+                Some(x) if x["shutdown"] == true => "shutdown",
+                Some(x) if x["configured"] == true && x["online"] == true => "configured",
+                Some(x) if x["online"] == true => "online",
+                Some(_) => "offline",
+                None if st.is_some() => "next-start",
+                None => "",
+            };
+            json!({"name": u.name, "model": u.model, "is": u.is, "family": u.family, "uid": u.uid, "serial": u.serial,
+                   "bays": u.bays, "tube": u.tube, "state": state,
+                   "error": su.as_ref().map(|x| x["error"].clone()).unwrap_or(Value::Null),
+                   "spools": (0..u.bays).map(|b| spool(m, u, b)).collect::<Vec<_>>()})
+        })
+        .collect();
+    json!({"bridge": f.name, "serial": f.serial, "buffer": f.buffer, "running": running, "plugged": st.is_some(),
+           "power": st.as_ref().map(|s| s["power"] == true), "relay": relay, "units": units, "max": MAX_UNITS,
+           "buffer_tube": f.buffer_tube, "split_tube": f.split_tube})
+}
+
+/// What OpenAMS's oams.cfg calls each AMS on the running printer, from Klipper's own configuration (its [mcu NAME]
+/// with serial /dev/oams/<uid>, its [oams NAME] with oams_idx): {"<uid>": {"name", "idx"}}. Its G-code commands
+/// name a unit by that number (`OAMS_DRYER_START OAMS=<idx>`). Empty: Klipper does not answer, or has no such units.
+pub fn klipper_units(m: &Machine) -> Value {
+    let Ok(Some(r)) =
+        crate::klippy_socket::call(m, "objects/query", json!({"objects": {"configfile": ["settings"]}}), std::time::Duration::from_secs(3))
+    else {
+        return json!({});
+    };
+    let settings = &r["status"]["configfile"]["settings"];
+    let mut out = Map::new();
+    for (key, sec) in settings.as_object().into_iter().flatten() {
+        let Some(name) = key.strip_prefix("oams ") else { continue };
+        let mcu = sec["mcu"].as_str().unwrap_or(name);
+        let serial = settings[format!("mcu {mcu}")]["serial"].as_str().unwrap_or("");
+        if let Some(uid) = serial.strip_prefix("/dev/oams/") {
+            out.insert(uid.to_string(), json!({"name": name, "idx": sec["oams_idx"]}));
+        }
+    }
+    Value::Object(out)
+}
+
+/// The kit's spools for a model's bays, in a few words ("4 spools of Bambu PLA Basic with tags"), for the Add sheet.
+pub fn kit_spools(family: &str) -> String {
+    match family {
+        "ams_ht" => "1 spool of Bambu PETG Basic, with its tag".to_string(),
+        _ => "4 spools of Bambu PLA Basic with tags (red, black, white, grey)".to_string(),
+    }
+}
+
 /// The "ams" part of `scribbler status ID` (null: no bridge).
 pub fn status(m: &Machine) -> Value {
     let Some(f) = fitted(m) else { return Value::Null };

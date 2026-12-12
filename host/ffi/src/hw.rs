@@ -156,6 +156,8 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
                 .map(|d| d.value)
                 .unwrap_or_default();
             out["choices"] = choices(&m, &file);
+            // OpenAMS's Cortex Bridge and its chain, with what the running bridge says of them (null: none)
+            out["openams"] = scribbler_core::openams::page(&m);
         }
         Ok(out)
     })
@@ -163,7 +165,7 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
 
 /// One of `scribbler hw ID ...`'s commands on the printer's hardware file: {"op": "set", "part",
 /// "values": {key: text}} | "plug" (part, to) | "add" (name, type, on, values) | "remove" (part)
-/// | "rename" (part, to) | "disable" / "enable" (what: a part, a board, board.chip) | "run"
+/// | "add-words" (words: `hw ID add`'s, e.g. ["ams-2-pro"]) | "ams-order" (order: the AMS units' names) | "rename" (part, to) | "disable" / "enable" (what: a part, a board, board.chip) | "run"
 /// (chip or "all", kind) | "undo" | "history" | "revert" (to: a stamp or "template") | "lint"
 /// (read anew) | "ack" / "unack" / "fix" (key; fix without one: all from the config) | "adopt"
 /// (dry_run, anyway) | "kits" (adds "kits") | "kit-preview" (kit, values: the add-kit words; adds
@@ -195,6 +197,23 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
                 let mut words = vec![word("name"), "=".to_string(), word("type"), "on".to_string(), word("on")];
                 words.extend(pairs().into_iter().map(|(k, v)| format!("{k}={v}")));
                 netlist::edit::add(&m, &words)?
+            }
+            // the short forms of `hw ID add` (OpenAMS's: "openams-bridge", "ams-2-pro" ...): {"words": [...]}
+            "add-words" => {
+                let words: Vec<String> =
+                    op["words"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_string)).collect();
+                netlist::edit::add(&m, &words)?
+            }
+            // the AMS units of the Cortex Bridge plugged in another order: {"order": ["ams2", "ams1"]}
+            "ams-order" => {
+                let order: Vec<String> =
+                    op["order"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_string)).collect();
+                netlist::edit::ams_order(&m, &order)?
+            }
+            // what OpenAMS's oams.cfg calls each AMS on the running printer (adds "units": {uid: {name, idx}})
+            "openams-klipper" => {
+                out["units"] = scribbler_core::openams::klipper_units(&m);
+                Vec::new()
             }
             "remove" => netlist::edit::remove(&m, &word("part"))?,
             "rename" => netlist::edit::rename(&m, &word("part"), &word("to"))?,

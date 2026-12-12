@@ -767,14 +767,19 @@ static void test_path(void)
     CHECK(a2->fil.ended || M.fp.loose[0].out == 0);
     t_extrude(&now, 250, 50);
     CHECK(a2->fil.out == -1 && M.fp.loose[0].out == 0 && T_link.at_toolhead == 5);
-    t_extrude(&now, 1700, 100);
-    CHECK(M.fp.loose[0].out == -1 && T_link.at_toolhead == 0);
+    /* (past the hub nothing is the unit's: a load is not refused as "already loaded"; the follower the host
+       leaves on is not starved at once - OpenAMS stops it after 60 mm - but 200 mm on) */
+    CHECK(a2->loaded == -1 && !a2->motion_fault && a2->starving);
+    t_extrude(&now, 250, 50);
+    CHECK(a2->motion_fault == OAMS_F_STARVED && !a2->follower);
+    a2->motion_fault = 0;
+    t_extrude(&now, 1450, 100);
+    CHECK(M.fp.loose[0].out == -1 && T_link.at_toolhead == 0 && !a2->motion_fault);
     CHECK(cb_control(&M, "ams2a=petg/00AE42/100", why, sizeof(why)));
     t_run(now + 2500000000LL);
     now += 2500000000LL;
     t_drain(1, -1, NULL, 0, NULL, NULL);
     t_klipper(now, 1, t_id("ams_ht", "get_clock"), 0, NULL);
-    a2->loaded = -1;
     CHECK(t_op(&now, 1, "ams_ht", load3, 3, (int64_t[]){ 0, 9, cal }, 9, true, 0, &value) == OAMS_OK);
     /* a jam: nothing moves, FEED_STALLED; "ok" frees it */
     T_link.cuts++;

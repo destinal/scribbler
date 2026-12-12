@@ -637,6 +637,11 @@ the reason (no CDC-ACM driver in the kernel, or no systemd for OpenAMS's relay).
   ~/openams && cd ~/openams && ./install.sh`); its installer finds the bridge and writes oams.cfg.
   scribbler doesn't change printer.cfg. Put the cutter lever's place (`hw ID set cutter_lever ...`)
   into oams.cfg's `pre_cut`, `cut` and `post_cut` variables.
+- **In the window:** the Hardware page's Add finds the kit and its parts (search "ams"), and the
+  bridge's detail shows the relay, the 24 V and the AMS chain (add, unplug, change the order). The
+  printer window's "Filament units" view (View > Views, or the "Filament" layout) shows the path,
+  Bambu's buffer and every bay; a click on a bay changes its spool or makes something go wrong,
+  with the same words as `scribbler control`.
 - **New spools** come with each AMS: Bambu PLA Basic with its tags (red, black, white, grey); an
   AMS HT gets a PETG Basic. What was chosen (tube lengths, speeds, the dryers' models) and what is
   left out: docs/fidelity.md, "OpenAMS: a Cortex Bridge and its AMS units".

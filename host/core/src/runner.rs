@@ -331,7 +331,8 @@ impl FeedWatch {
             Ok(m) if routed => crate::attach::at_head_global(m, 0),
             _ => now.0,
         };
-        let fed = crate::motion::feed_of(&status, at, now.1);
+        // (OpenAMS's bridge says itself which bay's filament is at the head, and its spool's colour)
+        let fed = crate::motion::ams_feed(&status).unwrap_or_else(|| crate::motion::feed_of(&status, at, now.1));
         if self.said == Some(fed) {
             return None;
         }

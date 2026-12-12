@@ -20,6 +20,7 @@
 #include "attach.h"
 #include "appearance.h"
 #include "hardware.h"
+#include "filament.h"
 #include "sound.h"
 #include "shell.h"
 #include "overview.h"
@@ -681,8 +682,27 @@ public:
         commandDock->setWidget(cw);
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
 
+        // -- OpenAMS's Cortex Bridge and its AMS units (filament.h): a tab among the pages, wide as they are; shown
+        // by the "Filament" layout, which is offered while the printer has a bridge (and in View > Views then)
+        filamentDock = new QDockWidget(tr("Filament units"), this);
+        filamentDock->setObjectName("filament");
+        filamentView = new fil::FilamentUnits;
+        filamentView->printer = id;
+        filamentView->control = [this](const QString &words) { control(words); };
+        filamentView->gcode = [this](const QString &g, std::function<void(const QJsonObject &)> then) {
+            QByteArray i = this->id.toUtf8(), c = g.toUtf8();
+            async(this, [i, c] { return take(nvm_gcode_json(i.constData(), c.constData())); }, [this, then](const QJsonObject &r) {
+                then(r);
+                poll();
+            });
+        };
+        filamentDock->setWidget(filamentView);
+        addDockWidget(Qt::LeftDockWidgetArea, filamentDock);
+        filamentDock->hide();
+        filamentDock->toggleViewAction()->setVisible(false);
+
         // the views in View's menu (and a right click's)
-        panels = {machineDock, graphsDock, bedDock, handsDock, faultsDock, commandDock, chipsDock, vibDock, capDock};
+        panels = {machineDock, graphsDock, bedDock, handsDock, faultsDock, commandDock, chipsDock, vibDock, capDock, filamentDock};
         // (the tabs first, as they stand in the window, then the panels - all one kind of thing)
         QList<QDockWidget *> every = centre;
         every << panels;
@@ -1013,6 +1033,8 @@ public:
         const QPair<QString, QString> builtIn[] = {{"screen", tr("Screen only")}, {"watch", tr("Watch a print")}, {"debug", tr("Test and debug")}};
         for (const auto &p : builtIn)
             entry(p.first, p.second);
+        if (hasUnits || layout == "filament")
+            entry(QStringLiteral("filament"), tr("Filament"))->setToolTip(tr("The filament units beside the machine: the AMS units, their bays and spools, the path to the head"));
         if (layout == "custom" || !custom.isEmpty())
             entry("custom", tr("Custom"))->setToolTip(tr("This printer's own arrangement, saved when you move something in its window"));
         QSettings set;
@@ -1044,10 +1066,10 @@ public:
                 if (layout.isEmpty())
                     applyLayout("watch");       // (nothing of its own yet: it begins as this)
             }
-        } else if (key != "screen" && key != "watch" && key != "debug") {
+        } else if (key != "screen" && key != "watch" && key != "debug" && key != "filament") {
             key = QStringLiteral("watch");
         }
-        if (key == "screen" || key == "watch" || key == "debug")
+        if (key == "screen" || key == "watch" || key == "debug" || key == "filament")
             applyLayout(key);
         layout = key;
         fillLayouts();
@@ -1258,7 +1280,7 @@ public:
     // alone; "watch": with the machine beside them and the graphs under them; "debug": all.
     void applyLayout(const QString &name)
     {
-        const bool side = name != "screen", all = name == "debug";
+        const bool side = name != "screen", all = name == "debug", units = name == "filament";
         QList<QDockWidget *> every = centre;
         every << panels;
         for (QDockWidget *d : std::as_const(every)) {
@@ -1296,15 +1318,18 @@ public:
         vibDock->setVisible(false);
         tabifyDockWidget(centre.last(), capDock);
         capDock->setVisible(false);
+        // (the filament units: a tab among the pages; in front in the "Filament" layout, which has no graphs)
+        tabifyDockWidget(centre.last(), filamentDock);
+        filamentDock->setVisible(units);
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
         machineDock->setVisible(side);
-        graphsDock->setVisible(side);
+        graphsDock->setVisible(side && !units);
         bedDock->setVisible(all);
         handsDock->setVisible(all);
         faultsDock->setVisible(all);
         commandDock->setVisible(all);
         // (the sizes, and the tab in front, once the panels are in their places)
-        QTimer::singleShot(0, this, [this, all, low] {
+        QTimer::singleShot(0, this, [this, all, low, units] {
             const int w = width(), h = height();
             resizeDocks({centre[0], machineDock}, {w * 60 / 100, w * 40 / 100}, Qt::Horizontal);
             resizeDocks({centre[0], graphsDock}, {h * (low ? 58 : 68) / 100, h * (low ? 42 : 32) / 100}, Qt::Vertical);
@@ -1314,6 +1339,10 @@ public:
                 resizeDocks({machineDock, commandDock}, {h * 84 / 100, h * 16 / 100}, Qt::Vertical);
             (low ? graphsDock : bedDock)->raise();
             centre[0]->raise();
+            if (units) {
+                resizeDocks({filamentDock, machineDock}, {w * 63 / 100, w * 37 / 100}, Qt::Horizontal);
+                filamentDock->raise();
+            }
         });
     }
 
@@ -1636,7 +1665,18 @@ public:
         // (the page last come to the front, and its terminal if it has one)
         QWidget *shown = byName.contains(front) ? byName[front]->widget() : nullptr;
         TerminalView *t = termOf.value(front);
-        if (what == "page") {
+        if (what == "filament") {      // "filament bay ams1a" (its dialog), "filament dry ams2"
+            filamentView->play(arg.section(' ', 0, 0), arg.section(' ', 1));
+        } else if (what == "grabmodal") {       // the dialog in front, its picture ("grabmodal FILE.png")
+            if (QWidget *d = QApplication::activeModalWidget())
+                d->grab().save(arg);
+        } else if (what == "closemodal") {
+            if (auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+                d->reject();
+        } else if (what == "baykind") {     // the bay dialog in front: "baykind 0|1|2"
+            if (auto *d = dynamic_cast<fil::BayDialog *>(QApplication::activeModalWidget()))
+                d->play(QStringLiteral("kind"), arg);
+        } else if (what == "page") {
             showPage(arg);
         } else if (what == "layout") {      // "layout screen|watch|debug|custom|named:NAME"; "layout save NAME"
             if (arg.startsWith("save ")) {
@@ -2377,6 +2417,19 @@ private:
         }
         title = s["name"].toString();
         running = s["running"].toBool();
+        // the filament units (filament.h): the view, and the layout that shows it, while the printer has them
+        {
+            const bool has = s["ams"].isObject();
+            if (has != hasUnits) {
+                hasUnits = has;
+                filamentDock->toggleViewAction()->setVisible(has);
+                if (!has)
+                    filamentDock->hide();
+                fillLayouts();
+            }
+            if (has || filamentDock->isVisible())
+                filamentView->sync(s["ams"].toObject(), running);
+        }
         for (auto *t : terminals)
             t->setRunning(running);
         // heard while it runs and its window is there (shown or minimized; not after "close, keep it running")
@@ -2820,6 +2873,9 @@ private:
     BedPanel *bedPanel = nullptr;
     QDockWidget *chipsDock = nullptr;
     ChipsView *chipsView = nullptr;
+    QDockWidget *filamentDock = nullptr;        // OpenAMS's bridge and AMS units (filament.h)
+    fil::FilamentUnits *filamentView = nullptr;
+    bool hasUnits = false;                      // the printer has filament units: the view and the "Filament" layout are offered
     QToolBar *crashBar = nullptr;       // the banner's (crashbanner.h)
     CrashBanner *banner = nullptr;
     QSet<QString> crashDismissed;       // the alerts dismissed in this window (shell::crashAlertKey), until the core's status has them

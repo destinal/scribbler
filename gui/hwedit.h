@@ -9,6 +9,7 @@
 #include "hwsheets.h"
 #include "hwdraft.h"
 #include "holdertable.h"
+#include "filament.h"
 
 namespace hwk {
 
@@ -551,6 +552,7 @@ private:
             connect(noteButton(n, tr("Undo it")), &QPushButton::clicked, this, [this] { runOp(QJsonObject{{"op", "undo"}}); });
             notes->addWidget(n);
         }
+        bridgeNote();
         // a draft made from printer.cfg and not reviewed yet: said, with its review
         if (f["draft"].isObject()) {
             auto *n = note(draftLine(f["draft"].toObject()) + QStringLiteral(" ")
@@ -993,6 +995,8 @@ private:
         const QString pid = p["id"].toString();
         if (!p["kit"].toString().isEmpty())
             t << Tag{Tag::Kit, v.kitName(p["kit"].toString())};
+        if (p["is"].toString() == QLatin1String("adapter/cortex-bridge"))
+            t << Tag{Tag::Sim, tr("simulated")};
         if (v.added(pid))
             t << Tag{Tag::Added, tr("added")};
         else if (v.changed(pid))
@@ -1036,21 +1040,61 @@ private:
         rowList << r;
         return r;
     }
+    // OpenAMS's AMS units: "AMS 2 Pro · ams1" (their names in the file are their control words)
+    static bool isAms(const QJsonObject &p) { return p["is"].toString().startsWith(QLatin1String("unit/bambu-ams")); }
+    QString niceName(const QJsonObject &p) const
+    {
+        // (the file's label, unless it is only the name made readable: "Ams1")
+        const QString label = p["label"].toString().trimmed();
+        if (!isAms(p) || (!label.isEmpty() && label != human(p["id"].toString())))
+            return v.partName(p);
+        QString model = v.typeOf(p["is"].toString())["name"].toString();
+        model.remove(QStringLiteral("Bambu Lab "));
+        return QStringLiteral("%1 · %2").arg(model, p["id"].toString());
+    }
+    QJsonObject amsUnit(const QString &pid) const
+    {
+        for (const auto &x : v.data["openams"].toObject()["units"].toArray())
+            if (x.toObject()["name"].toString() == pid)
+                return x.toObject();
+        return {};
+    }
     TreeRow *partRow(const QJsonObject &p, const QString &conn, int depth)
     {
         const QString pid = p["id"].toString();
-        TreeRow *r = row(QStringLiteral("part:") + pid, conn, v.partName(p), QString(), tagsOf(p), depth);
+        const int bays = amsUnit(pid)["bays"].toInt();
+        // (OpenAMS's chain nests deep: its rows leave out the kit's tag, which the detail shows, to keep their names whole)
+        QList<Tag> tags = tagsOf(p);
+        if (p["kit"].toString() == QLatin1String("openams/cortex-bridge"))
+            tags.removeIf([](const Tag &t) { return t.kind == Tag::Kit; });
+        TreeRow *r = row(QStringLiteral("part:") + pid, conn, niceName(p), bays ? (bays == 1 ? tr("1 bay") : tr("%1 bays").arg(bays)) : QString(), tags, depth);
         r->off = !p["enabled"].toBool(true) || v.boardOff(v.boardOf(p));
         r->struck = !p["enabled"].toBool(true);
         r->warn = !v.findingsOf(pid).isEmpty();
         r->setToolTip(tr("%1 · in the file as %2").arg(p["name"].toString(), pid));
         return r;
     }
+    // the parts on a part's ports, and theirs (a Cortex Bridge's buffer, the AMS chain behind it)
     void subParts(const QJsonObject &p, int depth)
     {
+        if (depth > 8)
+            return;
         for (const QJsonObject &q : v.parts())
-            if (v.hostPart(q) == p["id"].toString() && matches(q))
-                partRow(q, v.on(q).section('.', 1), depth);
+            if (v.hostPart(q) == p["id"].toString()) {
+                if (matches(q))
+                    partRow(q, v.on(q).section('.', 1), depth);
+                subParts(q, depth + 1);
+            }
+    }
+    void placedUnder(const QString &pid, QSet<QString> &placed, int depth = 0) const
+    {
+        if (depth > 8)
+            return;
+        for (const QJsonObject &q : v.parts())
+            if (v.hostPart(q) == pid) {
+                placed.insert(q["id"].toString());
+                placedUnder(q["id"].toString(), placed, depth + 1);
+            }
     }
     QString mechWords() const
     {
@@ -1149,9 +1193,7 @@ private:
                     if (matches(p))
                         partRow(p, c["name"].toString(), 1);
                     subParts(p, 2);
-                    for (const QJsonObject &q : v.parts())
-                        if (v.hostPart(q) == p["id"].toString())
-                            placed.insert(q["id"].toString());
+                    placedUnder(p["id"].toString(), placed);
                 }
                 free += !some;
             }
@@ -1440,6 +1482,13 @@ private:
         }
         if (!out.isEmpty())
             return out.join(QStringLiteral("<br>"));
+        const QString is = p["is"].toString();
+        if (isAms(p))
+            return tr("Not in printer.cfg: OpenAMS's installer, run on the printer, writes its [mcu] and [oams] sections into oams.cfg.").toHtmlEscaped();
+        if (is == QLatin1String("adapter/cortex-bridge") || is == QLatin1String("filament/ams-buffer") || is == QLatin1String("filament/ams-splitter"))
+            return tr("Not in printer.cfg: OpenAMS's installer, run on the printer, finds it and writes oams.cfg.").toHtmlEscaped();
+        if (p["kit"].toString() == QLatin1String("openams/cortex-bridge"))
+            return tr("Not in printer.cfg: OpenAMS's macros cut with it. Put the same place in oams.cfg (pre_cut, cut and post_cut).").toHtmlEscaped();
         if (!p["kit"].toString().isEmpty() && (kind == "unit" || kind == "adapter" || kind == "frame" || p["is"].toString() == "filament/struck-lever"))
             return tr("Not in printer.cfg: SimpleAF's AFC add-on writes its own configuration for the kit.").toHtmlEscaped();
         if (kind == "frame" || kind == "unit" || kind == "adapter" || p["pins"].toArray().isEmpty())
@@ -1459,7 +1508,9 @@ private:
             what << (p["drives"].toString() == "e" ? tr("pushes the filament") : tr("moves the %1 axis").arg(p["drives"].toString().toUpper()));
         if (p["senses"].isString())
             what << tr("measures the %1").arg(inSentence(v.partName(p["senses"].toString())));
-        titleOf(l, v.partName(p), tagsOf(p), what.join(QStringLiteral(" · ")));
+        if (p["is"].toString() == QLatin1String("adapter/cortex-bridge"))
+            what = QStringList{tr("OpenAMS's USB board for Bambu Lab AMS units. Klipper never talks to it directly: OpenAMS's relay gives each AMS its own serial port, and each AMS answers as a Klipper MCU.")};
+        titleOf(l, niceName(p), tagsOf(p), what.join(QStringLiteral(" · ")));
         // Connection
         section(l, tr("Connection"));
         QGridLayout *g = pairs(l);
@@ -1505,6 +1556,11 @@ private:
         } else if (!p["feeds_from"].toString().isEmpty() && p["kind"].toString() == "filament") {
             g->addWidget(words(tr("This is the head's own filament sensor; the kit took it over. Removing the kit gives it back its own settings."), lk.softer), r++, 1);
         }
+        // OpenAMS's bridge and its AMS units: how they run, what the running bridge says, the chain
+        if (p["is"].toString() == QLatin1String("adapter/cortex-bridge"))
+            bridgeDetail(l);
+        else if (isAms(p))
+            amsDetail(l, p);
         // Values
         const QJsonObject params = p["params"].toObject();
         if (!params.isEmpty() || p["run"].isString()) {
@@ -1512,7 +1568,8 @@ private:
             QGridLayout *vg = pairs(l);
             int vr = 0;
             for (auto it = params.begin(); it != params.end(); ++it)
-                valueRow(vg, vr++, p, it.key(), it.value().toObject());
+                if (!(isAms(p) && it.key() == "serial"))     // (an AMS's serial: with the bridge, above)
+                    valueRow(vg, vr++, p, it.key(), it.value().toObject());
             vr = otherMarks(vg, vr, p, params);
             if (p["run"].isString()) {
                 vg->addWidget(words(tr("Runs as"), lk.soft), vr, 0);
@@ -1590,9 +1647,323 @@ private:
         footOf(l, foot);
     }
 
+    // ---- OpenAMS: the Cortex Bridge and its AMS chain
+
+    // words for the running printer's bridge (`scribbler control ID ...`): its cable, its 24 V, a unit's cable
+    void controlNow(const QString &words)
+    {
+        const QByteArray i = id.toUtf8(), w = words.toUtf8();
+        async(this, [i, w] { return take(nvm_control_json(i.constData(), w.constData())); }, [this](const QJsonObject &r) {
+            if (!r["ok"].toBool())
+                say(r["error"].toString(), true);
+            QTimer::singleShot(600, this, [this] {
+                if (hooks.refetch)
+                    hooks.refetch();
+            });
+        });
+    }
+
+    static QString unitState(const QString &state)
+    {
+        if (state == "configured")
+            return tr("online, configured by Klipper");
+        if (state == "online")
+            return tr("online");
+        if (state == "offline")
+            return tr("offline");
+        if (state == "unplugged")
+            return tr("cable unplugged");
+        if (state == "shutdown")
+            return tr("shut down");
+        if (state == "next-start")
+            return tr("plugged in at the next start");
+        return QString();
+    }
+
+    QString relayWords(const QJsonObject &o) const
+    {
+        int online = 0;
+        for (const auto &x : o["units"].toArray())
+            online += x.toObject()["state"].toString() == "configured" || x.toObject()["state"].toString() == "online";
+        const QString relay = o["relay"].toString();
+        if (!o["running"].toBool())
+            return tr("the printer is off");
+        if (!o["plugged"].toBool())
+            return tr("unplugged from the printer's USB");
+        if (relay == "connected")
+            return tr("connected, %1 AMS online").arg(online);
+        if (relay == "open")
+            return tr("its port is open, nothing said yet");
+        return tr("not connected (is OpenAMS installed and its relay running?)");
+    }
+
+    void bridgeDetail(QVBoxLayout *l)
+    {
+        const shell::Look lk = shell::look();
+        const QJsonObject o = v.data["openams"].toObject();
+        if (o.isEmpty())
+            return;
+        const bool running = o["running"].toBool(), plugged = o["plugged"].toBool();
+        section(l, tr("How it's run"));
+        auto *rh = new QHBoxLayout;
+        rh->setSpacing(8);
+        auto *sim = button(tr("Simulated"), "pick", "hw");
+        sim->setCheckable(true);
+        sim->setChecked(true);
+        sim->setEnabled(false);
+        auto *emu = button(tr("Emulated"), "pick", "hw");
+        emu->setEnabled(false);
+        emu->setToolTip(tr("The bridge's own firmware is encrypted, and the AMS units' firmware is Bambu Lab's: neither can be emulated."));
+        rh->addWidget(sim);
+        rh->addWidget(emu);
+        rh->addStretch(1);
+        l->addLayout(rh);
+        l->addWidget(words(tr("Simulated from OpenAMS's published protocol. The bridge's own firmware is encrypted, so it can't be emulated."), lk.soft));
+        section(l, tr("The bridge"));
+        QGridLayout *g = pairs(l);
+        int r = 0;
+        auto pair = [&](const QString &k, QWidget *w) {
+            g->addWidget(words(k, lk.soft), r, 0);
+            g->addWidget(w, r++, 1);
+        };
+        pair(tr("On USB"), rich(k(QStringLiteral("1a86:fe11 \"Cortex Bridge\""))));
+        auto *serial = words(o["serial"].toString(), lk.text);
+        serial->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        pair(tr("Serial"), serial);
+        pair(tr("Reports"), words(tr("lab firmware (no version number, no updates)"), lk.text));
+        pair(tr("OpenAMS's relay"), words(relayWords(o), o["relay"].toString() == "connected" ? lk.okText : running ? lk.waitText : lk.text));
+        auto *ph = new QHBoxLayout;
+        ph->setSpacing(10);
+        const bool power = o["power"].toBool();
+        ph->addWidget(words(!running || !plugged ? tr("—") : power ? tr("on") : tr("off"), lk.text));
+        if (running && plugged) {
+            auto *b = button(power ? tr("Switch off") : tr("Switch on"), "small");
+            b->setObjectName(QStringLiteral("hwBridgePower"));
+            b->setToolTip(power ? tr("Cuts the bridge's 24 V supply: every AMS goes offline") : tr("Powers the AMS units again"));
+            connect(b, &QPushButton::clicked, this, [this, power] { controlNow(power ? QStringLiteral("bridge=off") : QStringLiteral("bridge=on")); });
+            ph->addWidget(b);
+        }
+        ph->addStretch(1);
+        g->addWidget(words(tr("24 V supply"), lk.soft), r, 0);
+        g->addLayout(ph, r++, 1);
+        if (running) {
+            auto *uh = new QHBoxLayout;
+            uh->setSpacing(10);
+            uh->addWidget(words(plugged ? tr("plugged in") : tr("unplugged"), plugged ? lk.text : lk.waitText));
+            auto *b = button(plugged ? tr("Pull the cable") : tr("Plug it back in"), "small");
+            b->setObjectName(QStringLiteral("hwBridgeUsb"));
+            connect(b, &QPushButton::clicked, this, [this, plugged] { controlNow(plugged ? QStringLiteral("bridge_usb=out") : QStringLiteral("bridge_usb=in")); });
+            uh->addWidget(b);
+            uh->addStretch(1);
+            g->addWidget(words(tr("USB cable"), lk.soft), r, 0);
+            g->addLayout(uh, r++, 1);
+        }
+        // the chain
+        const QJsonArray units = o["units"].toArray();
+        const int max = o["max"].toInt(4);
+        auto *head = section(l, tr("AMS chain"));
+        head->setText(QStringLiteral("%1  <span style=\"color: %2; font-weight: normal;\">%3</span>")
+                          .arg(tr("AMS chain").toHtmlEscaped(), lk.soft.name(), tr("in cable order, %1 of %2").arg(units.size()).arg(max).toHtmlEscaped()));
+        head->setTextFormat(Qt::RichText);
+        for (int i = 0; i < units.size(); i++) {
+            const QJsonObject u = units[i].toObject();
+            const QString name = u["name"].toString();
+            auto *row = new QFrame;
+            row->setObjectName(QStringLiteral("shellCard"));
+            auto *h = new QHBoxLayout(row);
+            h->setContentsMargins(10, 5, 8, 5);
+            h->setSpacing(10);
+            auto *n = words(QString::number(i + 1), lk.text, QFont::DemiBold);
+            n->setFixedWidth(16);
+            n->setAlignment(Qt::AlignCenter);
+            h->addWidget(n);
+            auto *link = button(QStringLiteral("%1 · %2").arg(u["model"].toString(), name), "link");
+            link->setObjectName(QStringLiteral("hwAms:") + name);
+            link->setStyleSheet(QStringLiteral("padding: 0;"));
+            connect(link, &QPushButton::clicked, this, [this, name] { select(QStringLiteral("part:") + name); });
+            h->addWidget(link);
+            h->addWidget(words(u["bays"].toInt() == 1 ? tr("1 bay") : tr("%1 bays").arg(u["bays"].toInt()), lk.soft));
+            auto *port = rich(k(QStringLiteral("/dev/oams/") + u["uid"].toString()));
+            port->setWordWrap(false);
+            h->addWidget(port);
+            h->addStretch(1);
+            const QString st = u["state"].toString();
+            if (!st.isEmpty())
+                h->addWidget(words(unitState(st), st == "configured" || st == "online" ? lk.okText : lk.waitText));
+            if (running && plugged && st != "next-start") {
+                const bool in = st != "unplugged";
+                auto *b = button(in ? tr("Unplug") : tr("Plug in"), "small");
+                b->setObjectName(QStringLiteral("hwAmsCable:") + name);
+                b->setToolTip(in ? tr("Pulls its 6-pin cable: it and the AMS units behind it go offline") : tr("Plugs its 6-pin cable back in"));
+                connect(b, &QPushButton::clicked, this, [this, name, in] { controlNow(name + (in ? QStringLiteral("=off") : QStringLiteral("=on"))); });
+                h->addWidget(b);
+            }
+            l->addWidget(row);
+        }
+        if (units.isEmpty())
+            l->addWidget(words(tr("No AMS behind it yet."), lk.soft));
+        auto *acts = new QHBoxLayout;
+        acts->setSpacing(8);
+        auto *add = button(tr("Add an AMS…"), "plain");
+        add->setObjectName(QStringLiteral("hwAddAms"));
+        add->setEnabled(units.size() < max);
+        if (units.size() >= max)
+            add->setToolTip(tr("A Cortex Bridge takes up to %1 AMS units").arg(max));
+        connect(add, &QPushButton::clicked, this, [this, add] {
+            QMenu m(this);
+            const QPair<QString, QString> models[] = {{"ams-2-pro", tr("Bambu Lab AMS 2 Pro (4 bays, dryer)")}, {"ams-ht", tr("Bambu Lab AMS HT (1 bay, dryer)")},
+                                                      {"ams-1", tr("Bambu Lab AMS, first generation (4 bays)")}};
+            for (const auto &x : models)
+                connect(m.addAction(x.second), &QAction::triggered, this, [this, w = x.first] {
+                    runOp(QJsonObject{{"op", "add-words"}, {"words", QJsonArray{w}}}, [this](const QJsonObject &r) { done(r); });
+                });
+            m.exec(add->mapToGlobal(QPoint(0, add->height())));
+        });
+        acts->addWidget(add);
+        auto *order = button(tr("Change order…"), "plain");
+        order->setObjectName(QStringLiteral("hwAmsOrder"));
+        order->setEnabled(units.size() > 1);
+        connect(order, &QPushButton::clicked, this, [this] { amsOrder(); });
+        acts->addWidget(order);
+        acts->addStretch(1);
+        l->addSpacing(2);
+        l->addLayout(acts);
+        if (running)
+            l->addWidget(words(tr("Changes to the bridge and its AMS units take effect at once: they plug in and out like the real ones."), lk.softer));
+    }
+
+    void amsDetail(QVBoxLayout *l, const QJsonObject &p)
+    {
+        const shell::Look lk = shell::look();
+        const QJsonObject o = v.data["openams"].toObject();
+        const QJsonObject u = amsUnit(p["id"].toString());
+        if (o.isEmpty() || u.isEmpty()) {
+            l->addWidget(words(tr("No Cortex Bridge reaches it: plug it into the buffer's AMS port or the OUT port of the AMS before it."), lk.waitText));
+            return;
+        }
+        const QJsonArray units = o["units"].toArray();
+        int at = 0;
+        for (int i = 0; i < units.size(); i++)
+            if (units[i].toObject()["name"] == u["name"])
+                at = i;
+        section(l, tr("Behind the Cortex Bridge"));
+        QGridLayout *g = pairs(l);
+        int r = 0;
+        auto pair = [&](const QString &key, QWidget *w) {
+            g->addWidget(words(key, lk.soft), r, 0);
+            g->addWidget(w, r++, 1);
+        };
+        pair(tr("In the chain"), words(at == 0 ? tr("1st of %1, on the buffer's AMS port").arg(units.size())
+                                               : tr("%1 of %2, behind %3").arg(at + 1).arg(units.size()).arg(units[at - 1].toObject()["name"].toString()), lk.text));
+        pair(tr("The printer sees"), rich(k(QStringLiteral("/dev/oams/") + u["uid"].toString())));
+        auto *serial = words(u["serial"].toString(), lk.text);
+        serial->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        pair(tr("Serial"), serial);
+        if (!u["state"].toString().isEmpty())
+            pair(tr("Now"), words(unitState(u["state"].toString()), u["state"].toString() == "configured" || u["state"].toString() == "online" ? lk.okText : lk.waitText));
+        QStringList bays;
+        const QJsonArray spools = u["spools"].toArray();
+        for (int b = 0; b < spools.size(); b++) {
+            const fil::Spool sp = fil::Spool::of(spools[b].toString());
+            bays << (sp.none ? tr("%1: empty").arg(QChar('A' + b))
+                             : tr("%1: %2, %3, %4 % · %5").arg(QChar('A' + b)).arg(sp.tagged ? fil::productName(sp.code, sp.material) : sp.material,
+                                                                             fil::colourName(sp.colour).toLower()).arg(sp.percent)
+                                   .arg(sp.tagged ? tr("Bambu tag %1").arg(sp.code) : tr("no tag")));
+        }
+        auto *bw = words(bays.join('\n'), lk.text);
+        bw->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        pair(spools.size() == 1 ? tr("Its bay") : tr("Its bays"), bw);
+        l->addWidget(rich(tr("Change the spools in the printer window's Filament units view, or with %1").arg(k(QStringLiteral("scribbler control %1 %2a=…").arg(id, u["name"].toString()))), lk.softer));
+    }
+
+    // "Change order…": the AMS units in a new cable order, in one change
+    void amsOrder()
+    {
+        const QJsonArray units = v.data["openams"].toObject()["units"].toArray();
+        QDialog d(this);
+        d.setWindowTitle(tr("Change the order of the AMS chain"));
+        d.setStyleSheet(shell::sheet(shell::look()));
+        auto *lay = new QVBoxLayout(&d);
+        lay->setContentsMargins(18, 14, 18, 14);
+        lay->addWidget(words(tr("The order the AMS units are cabled in, from the buffer. Each keeps its serial number, so OpenAMS's oams.cfg keeps working."), shell::look().soft));
+        auto *list = new QListWidget;
+        list->setObjectName(QStringLiteral("hwAmsOrderList"));
+        for (const auto &x : units) {
+            auto *it = new QListWidgetItem(QStringLiteral("%1 · %2").arg(x.toObject()["model"].toString(), x.toObject()["name"].toString()));
+            it->setData(Qt::UserRole, x.toObject()["name"].toString());
+            list->addItem(it);
+        }
+        list->setCurrentRow(0);
+        list->setDragDropMode(QAbstractItemView::InternalMove);
+        auto *h = new QHBoxLayout;
+        h->addWidget(list, 1);
+        auto *side = new QVBoxLayout;
+        auto *up = button(tr("Move up"), "small"), *down = button(tr("Move down"), "small");
+        auto move = [list](int by) {
+            const int r = list->currentRow(), to = r + by;
+            if (r < 0 || to < 0 || to >= list->count())
+                return;
+            list->insertItem(to, list->takeItem(r));
+            list->setCurrentRow(to);
+        };
+        connect(up, &QPushButton::clicked, &d, [move] { move(-1); });
+        connect(down, &QPushButton::clicked, &d, [move] { move(1); });
+        side->addWidget(up);
+        side->addWidget(down);
+        side->addStretch(1);
+        h->addLayout(side);
+        lay->addLayout(h);
+        auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        bb->button(QDialogButtonBox::Ok)->setText(tr("Change the order"));
+        connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+        connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+        lay->addWidget(bb);
+        if (d.exec() != QDialog::Accepted)
+            return;
+        QJsonArray order;
+        for (int i = 0; i < list->count(); i++)
+            order << list->item(i)->data(Qt::UserRole).toString();
+        runOp(QJsonObject{{"op", "ams-order"}, {"order", order}}, [this](const QJsonObject &r) { done(r); });
+    }
+
+    // the note at the top: what the bridge waits for
+    void bridgeNote()
+    {
+        const shell::Look l = shell::look();
+        const QJsonObject o = v.data["openams"].toObject();
+        if (o.isEmpty() || !o["running"].toBool())
+            return;
+        int online = 0;
+        for (const auto &x : o["units"].toArray())
+            online += x.toObject()["state"].toString() == "configured" || x.toObject()["state"].toString() == "online";
+        if (!o["plugged"].toBool()) {
+            auto *n = note(tr("<b>The Cortex Bridge is unplugged</b> from the printer's USB."));
+            connect(noteButton(n, tr("Plug it back in")), &QPushButton::clicked, this, [this] { controlNow(QStringLiteral("bridge_usb=in")); });
+            notes->addWidget(n);
+        } else if (!o["power"].toBool()) {
+            auto *n = note(tr("<b>The Cortex Bridge has no 24 V</b>, so its AMS units are off."));
+            connect(noteButton(n, tr("Switch it on")), &QPushButton::clicked, this, [this] { controlNow(QStringLiteral("bridge=on")); });
+            notes->addWidget(n);
+        } else if (o["relay"].toString() == "connected") {
+            auto *n = new QFrame;
+            n->setObjectName(QStringLiteral("hwOk"));
+            auto *h = new QHBoxLayout(n);
+            h->setContentsMargins(12, 8, 10, 8);
+            auto *w = rich(tr("<b>OpenAMS's relay is connected to the Cortex Bridge:</b> %1 AMS online.").arg(online), l.okText);
+            w->setObjectName(QStringLiteral("hwBridgeNote"));
+            h->addWidget(w, 1);
+            notes->addWidget(n);
+        } else {
+            auto *n = note(tr("<b>The Cortex Bridge is waiting for OpenAMS's relay.</b> If OpenAMS isn't installed on this printer yet, install it from the printer's shell, as on a real printer:")
+                           + QStringLiteral("<br>") + k(QStringLiteral("git clone https://github.com/OpenAMSOrg/openams.git ~/openams && cd ~/openams && ./install.sh")));
+            n->findChild<QLabel *>()->setObjectName(QStringLiteral("hwBridgeNote"));
+            notes->addWidget(n);
+        }
+    }
+
     QString kitFull(const QString &kit) const
     {
-        return kit == "creality/k1-cfs-kit" ? tr("K1 Series CFS Upgrade Kit") : v.kitName(kit);
+        return kit == "creality/k1-cfs-kit" ? tr("K1 Series CFS Upgrade Kit") : kit == "openams/cortex-bridge" ? tr("OpenAMS with a Cortex Bridge") : v.kitName(kit);
     }
 
     void boardDetail(QVBoxLayout *l, const QString &b)
@@ -1810,7 +2181,9 @@ private:
         for (const QJsonObject &p : v.parts())
             n += p["kit"].toString() == kit;
         if (ask(this, tr("Remove the %1").arg(v.kitName(kit)),
-                paras({tr("Takes out the %1 parts the %2 added, and gives the head's own filament sensor back its own settings.").arg(n).arg(kitFull(kit).toHtmlEscaped()),
+                paras({(kit == QLatin1String("openams/cortex-bridge") ? tr("Takes out the %1 parts the %2 added.")
+                                                                      : tr("Takes out the %1 parts the %2 added, and gives the head's own filament sensor back its own settings."))
+                           .arg(n).arg(kitFull(kit).toHtmlEscaped()),
                        tr("Changes you made to those parts go with them. Undo brings the kit back.")}),
                 tr("Remove the kit"), true))
             runOp(QJsonObject{{"op", "remove-kit"}, {"kit", kit}});

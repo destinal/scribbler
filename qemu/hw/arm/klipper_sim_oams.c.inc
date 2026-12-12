@@ -87,6 +87,8 @@ enum { OAMS_AMS1 = 1, OAMS_AMS2, OAMS_HT };
 #define OAMS_FOLLOW_GAIN        2000.0          /* chosen: mm/s of feed for the whole of the buffer's reading below that */
 #define OAMS_SPOOL_MM           330000.0        /* a full 1 kg spool of 1.75 mm PLA: 330 m (chosen for every spool) */
 #define OAMS_WRITE_TICKS        2               /* a stored setting written: 0.2 s (chosen) */
+#define OAMS_STARVE_MM          200.0           /* chosen: a follower left on this far after its spool's tail passed the hub
+                                                   is starved (OpenAMS stops it 60 mm after the hub's sensor clears) */
 
 /* ---- the responses ---- */
 
@@ -158,6 +160,8 @@ typedef struct KsOams {
     uint32_t ptfe;                      /* config_oams_ptfe: clicks */
     int loaded;                         /* the bay whose filament is out to the head, -1 none */
     bool follower;
+    bool starving;                      /* the follower is on, its filament's tail past the hub: */
+    double starved_mm;                  /* ... mm the extruder has drawn since (past OAMS_STARVE_MM: follower_starved) */
     uint32_t encoder;
     float fps;                          /* the relayed buffer (0..1): the bridge's, set from outside */
     /* the filament (ks_oams_step(); the bridge's path, NULL: none) */
@@ -346,13 +350,12 @@ static void ks_oams_motion(KSim *k)
     uint64_t still = k->now > s->moved_at ? k->now - s->moved_at : 0, ms = (uint64_t)k->freq / 1000;
 
     if (!s->op) {
-        /* the follower: its spool ran out, the buffer reads nothing it can trust, or the filament does not move */
+        /* the follower: the buffer reads nothing it can trust, or the filament does not move (a spool that ran out:
+         * ks_oams_step(), once its tail has passed the hub) */
         if (s->follower && s->loaded >= 0) {
             if (s->buffer_stuck) {
                 s->motion_fault = OAMS_F_BUFFER_INVALID;
                 s->follower = false;
-            } else if (!s->bay[s->loaded].present && !s->motion_fault) {
-                s->motion_fault = OAMS_F_STARVED;
             } else if (s->motor > 0 && still > OAMS_STALL_MS * ms && !s->motion_fault) {
                 s->motion_fault = OAMS_F_FOLLOWER_STALLED;
             }
@@ -1245,6 +1248,13 @@ static void ks_oams_step(KSim *k, uint64_t clock, double dt, double de, bool pow
 
     if (!s->fp || b < 0) {
         s->motor = 0;
+        if (s->starving && s->follower && de > 0 && (s->starved_mm += de) > OAMS_STARVE_MM && !s->motion_fault) {
+            s->motion_fault = OAMS_F_STARVED;
+            s->follower = false;
+        }
+        if (!s->follower) {
+            s->starving = false;
+        }
         return;
     }
     v = powered && !k->shutdown ? ks_oams_drive(s, clock) : 0;
@@ -1275,7 +1285,12 @@ static void ks_oams_step(KSim *k, uint64_t clock, double dt, double de, bool pow
         s->moved_at = clock;                    /* (a motor that stands is not stalling; one that turns and moves nothing is) */
     }
     if (fp_detach(s->fp, f)) {
-        s->follower = false;                    /* its tail is past the hub: nothing of it to follow */
+        /* its tail is past the hub (the hub's sensor clears): nothing of it is the unit's now, and nothing for the
+         * follower to feed - the host stops it (OpenAMS's run-out does, and coasts the rest out of the tube);
+         * one left on is starved a little later */
+        s->loaded = -1;
+        s->starving = s->follower;
+        s->starved_mm = 0;
     }
 }
 

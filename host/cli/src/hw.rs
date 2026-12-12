@@ -322,7 +322,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 }
                 Ok(())
             }
-            Some(op @ ("set" | "plug" | "add" | "remove" | "rename" | "replace" | "board" | "history" | "undo" | "revert")) => {
+            Some(op @ ("set" | "plug" | "ams-order" | "add" | "remove" | "rename" | "replace" | "board" | "history" | "undo" | "revert")) => {
                 use hw::netlist::edit;
                 let rest = &args[1..];
                 let lines = match (op, rest.len()) {
@@ -333,6 +333,8 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                     ("set", _) => bail!("hw ID set PART key=value ...   (a parameter of the part's type, on=WHERE, drives=, senses=, cfg=\"KLIPPER SECTION\", note=, at=JOINT:POS; key= with nothing after it takes the key out)"),
                     ("plug", 2) => edit::plug(m, &rest[0], &rest[1])?,
                     ("plug", _) => bail!("hw ID plug PART WHERE   (WHERE: board.CONNECTOR, board.chip.PIN, or signal=pin,signal=pin)"),
+                    ("ams-order", 1) => edit::ams_order(m, &rest[0].split(',').map(str::to_string).collect::<Vec<_>>())?,
+                    ("ams-order", _) => bail!("hw ID ams-order ams2,ams1   (the Cortex Bridge's AMS units, cabled again in this order from the buffer)"),
                     ("replace", n) if n >= 2 && rest[2..].iter().all(|a| a.contains('=')) => {
                         let pairs: Vec<(String, String)> = rest[2..].iter().filter_map(|a| a.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
                         edit::replace(m, &rest[0], &rest[1], &pairs)?

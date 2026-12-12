@@ -370,7 +370,8 @@ public:
     {
         const QString o = on(p);
         const QString first = o.section('.', 0, 0);
-        return !o.isEmpty() && !part(first).isEmpty() && file()["boards"].toObject()[first].isUndefined() ? first : QString();
+        // (contains(), not [] on the copy: that operator[] is the one that adds the key, as null)
+        return !o.isEmpty() && !part(first).isEmpty() && !file()["boards"].toObject().contains(first) ? first : QString();
     }
     // the board a part is on (its host part's, for a part on a part)
     QString boardOf(const QJsonObject &p) const
@@ -457,7 +458,7 @@ public:
 
     QString kitName(const QString &kit) const
     {
-        return kit == "creality/k1-cfs-kit" ? tr("CFS kit") : human(kit.section('/', -1));
+        return kit == "creality/k1-cfs-kit" ? tr("CFS kit") : kit == "openams/cortex-bridge" ? tr("OpenAMS kit") : human(kit.section('/', -1));
     }
 
     QJsonArray findings() const { return file()["config_check"].toObject()["findings"].toArray(); }

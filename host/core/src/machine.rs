@@ -1620,11 +1620,6 @@ impl Machine {
             }
             // boxes the user attached (`attach`): after the printer's own
             crate::attach::status(self, &mut s);
-            // OpenAMS's Cortex Bridge and its AMS units (`scribbler ams ID`)
-            let ams = crate::openams::status(self);
-            if !ams.is_null() {
-                s["ams"] = ams;
-            }
             if nano::firmware(&model, &self.meta["settings"]) {
                 // the unit runs its own program in an emulator of its own: the same words from there
                 s["feed_unit"] = self
@@ -1656,6 +1651,11 @@ impl Machine {
             crate::faults::add_to_status(&mut s, &self.run_dir());
             // the chips with a debugger on them, and their ports (chipdebug.rs)
             crate::chipdebug::add_to_status(&mut s, &self.run_dir());
+        }
+        // OpenAMS's Cortex Bridge and its AMS units (`scribbler ams ID`): the chain and its spools also while it is off
+        let ams = crate::openams::status(self);
+        if !ams.is_null() {
+            s["ams"] = ams;
         }
         // the newest chip flashed (flashnote.rs)
         crate::flashnote::add_to_status(&mut s, &self.dir, &self.name());
