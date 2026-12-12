@@ -16286,3 +16286,45 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
 - Not done: UDP (impossible with restrict=on; TCP serves both modes). The page waits ~40 s for Chrome's ICE gathering
   (Google STUN in its iceServers) - the page's own behaviour, left as is. Tried on the Ender-3 V4 only; the other T113
   printers run the same webrtc_local.
+
+## Motor realism for phase correction, Klipper v0.14 on simulated chips, the F446's USB hold (2026-12-11, job pcreal)
+
+Work folder ~/scribbler-work/src/pcreal-work (NOTES.md, runs/, bin/, profiles/). Printer pcreal-octo (generic-cb1, CB1
+V2.3.4, Octopus v1.1 emulated, Klipper v0.14.0 + klipper-phase-correction 136ece2 on the CB1, outside=off) in its own
+SCRIBBLER_WORK (sw/), kept, off.
+
+- **Speed- and direction-dependent motor errors** (fieldshaper_model.c.inc fs_term_size(), docs/accelerometers.md
+  "Errors that change with speed and direction"): a term's `source` decides how it changes - `drive` (default:
+  constant, as before; it enters the motor as the steps do, so a step-timing correction cancels it the same at every
+  speed), `rotor` (detent: load angle from friction/drag and the back-EMF's current drop moves its phase -h delta,
+  opposite by direction, and its size 1/(I cos delta)), `emf` (grows with speed, sign by direction, late by lag_us).
+  Motor values in a profile's `motors` block; `moving`, `speeds` (a measured table). A pure current-loop delay is
+  left out of drive terms on purpose: it delays the error and the correction alike. tools/fsx.py kat knows the model.
+- **DRV_STATUS / TSTEP while moving** (fs_drv_motion()): stst, stealth (en_spreadcycle / en_pwm_mode, TPWMTHRS),
+  CS_ACTUAL (IRUN, TPOWERDOWN, IHOLDDELAY ramp to IHOLD), the TMC2240's SPI status byte. CoolStep not modelled.
+- **Simulated chips and Klipper v0.14** (docs/simulated-chip-families.md "When Klipper changes a command"): both forms
+  of query_analog_in / analog_in_state and i2c_transfer / i2c_response. **Open:** trigger_analog (v0.14's eddy-probe
+  and load-cell homing: ldc1612_attach_trigger_analog, trigger_analog_*, the new sos_filter forms).
+- **The F446's "Move queue overflow" at 180-220 mm/s** (at32.c): the F446 and AT32F415 drive USB through at32.c's OTG
+  model, which handed the cable's data over at once; the F103's cable (24b44ee) and the UARTs already held it until
+  the chip's time. Klipper sends each move the moment the chip's queue has a place by its clock estimate, and with
+  2 us compression the queue is always full, so a chip a few ms behind got moves before its places were free. Why
+  the lag control didn't prevent it: it answers lasting lag (16-32 ms floor over 1.5 ms) or a steady rise (4 ticks of
+  +100 us), on purpose ignoring lumpy host waits; on a loaded host (load 7-22 here) the F446 still runs 2-16 ms
+  behind in 0.2-0.4 s episodes. That is harmless with the line held, as on the UARTs. Not changed: the control's
+  thresholds, the F446's cost per step (perf: board_pin_out about 1 % of the chip emulator).
+- **H616 UARTs (CB1, not built):** the SoC has UART0-5 (0x5000000-0x5001400, DesignWare). BTT's V2.3.4 device tree
+  enables only uart0 (PH0/PH1); uart1 (PG6/PG7), uart2 (PH5/PH6) and uart5 (PH2/PH3) have pin groups but are
+  disabled, with no overlay for them in the image. BoardEnv.txt's default console=display leaves ttyS0 free, which is
+  what BTT's Manta boards wire to the MCU. So a faithful UART chip on the CB1 is ttyS0, which today is scribbler's
+  console for the printer; giving it to a chip needs the console (and adb's line) elsewhere. Owner's call.
+
+**SEEN** (no speed-ups; host load 4-23 from other work): fsx.py kat on strokes 20-200 mm/s, six terms (four
+speed-dependent): within 2 % / 0.7 deg. PHASE_CORRECTION_CALIBRATE 10-220 mm/s: 140 points, median 4.2 % / 2.4 deg
+from the planted dependence (runs/cal/vs-planted.txt, bin/pc_expect.py). VERIFY 10-220: -94 % / -92 %. No stealthChop
+note, no overflow (before: overflow at 180 and 220). Simulated Octopus on v0.14: ready, G28, temps, ACCELEROMETER_QUERY.
+Cost (runs/cpu/summary.txt): the speed model about 1.6 % of the chip emulator while a follower runs, nothing
+without speed terms; live DRV_STATUS about 0.2 %.
+
+Commits: a273e50 (sim v0.14), 2260cef (OTG hold), c567c4b (model + DRV_STATUS), 5a2d07c (proof, no cost unless
+planted), and this section.
