@@ -432,6 +432,34 @@ mod tests {
     }
 
     #[test]
+    fn an_adxl345_on_the_octopuss_exp2_header() {
+        // one board: the sensor on the Octopus's SPI1 (EXP2, select PA4), the bus named by its number
+        let dir = std::env::temp_dir().join(format!("scribbler-generic-exp2-{}", std::process::id()));
+        let fw = dir.join("fw");
+        std::fs::create_dir_all(&fw).unwrap();
+        let cfg = dir.join("printer.cfg");
+        let text = "[mcu]\nserial: /dev/serial/by-id/usb-Klipper_stm32f446xx_3A0028001951303439363932-if00\n\
+                    [printer]\nkinematics: corexy\n[adxl345]\ncs_pin: PA4\nspi_bus: spi1\n\
+                    [resonance_tester]\naccel_chip: adxl345\nprobe_points: 150, 150, 20\n";
+        std::fs::write(&cfg, text).unwrap();
+        std::fs::write(fw.join("mcu.bin"), dict_only(json!({"MCU": "stm32f446xx"}))).unwrap();
+        let model = crate::machine::model("generic-cb1").unwrap();
+        let (d, _) = crate::cfg::describe_with(&cfg, Some(&fw), &crate::cfg::Hints::of_model(&model)).unwrap();
+        assert_eq!(d["accels"], json!([{"type": "adxl345", "cs": "0:PA4", "bus": 1, "map": [1, 2, 3], "feels": "xy"}]), "{d:#}");
+        assert!(d.get("accel").is_none());
+        // the import puts it on the board's EXP2 header, as a sensor on a hardware SPI bus
+        let o = crate::hw::netlist::draft::Options {
+            firmware: [("mcu".to_string(), fw.join("mcu.bin"))].into_iter().collect(),
+            ..Default::default()
+        };
+        let draft = crate::hw::netlist::draft::draft(&cfg, &o);
+        let _ = std::fs::remove_dir_all(&dir);
+        let draft = draft.unwrap();
+        let part = draft.file["parts"]["adxl345"].clone();
+        assert_eq!((&part["is"], &part["on"]), (&json!("accel/adxl345-spi"), &json!("main.EXP2")), "{part:#}");
+    }
+
+    #[test]
     fn the_can_bus_joins_the_board_and_the_chip() {
         let dir = std::env::temp_dir().join(format!("scribbler-generic-can-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

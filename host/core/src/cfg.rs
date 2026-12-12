@@ -1907,6 +1907,27 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         };
         accels.push(json!({"type": "adxl345", "cs": "host:gpio149", "bus": 0, "map": axes(s), "feels": feels}));
     }
+    // An ADXL345 on a hardware SPI bus of a generic board's chip, the bus named by its number (F5: an Octopus's EXP2
+    // header, [adxl345] cs_pin: PA4, spi_bus: spi1): the chip's SPI controller of that number reaches it, an emulated
+    // chip's as a simulated one's (by its select line). A bus whose name lists its pins is read above, as software SPI.
+    for (name, s) in cfg.iter() {
+        if name.split_whitespace().next() != Some("adxl345") || bus(s).is_some() || named_bus(s).is_some() || accels.len() >= 2 {
+            continue;
+        }
+        let raw = s.get("cs_pin").map(|c| c.trim().trim_start_matches(['!', '^', '~']).to_string()).unwrap_or_default();
+        let chip = raw.split_once(':').map(|(c, _)| c.trim().to_string()).unwrap_or_else(|| "mcu".into());
+        let n = s.get("spi_bus").and_then(|b| {
+            b.trim().strip_prefix("spi")?.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<i64>().ok()
+        });
+        let (Some(cs), Some(n), true) = (p.pin(s.get("cs_pin")), n, p.generic.contains_key(&chip)) else { continue };
+        let (for_x, for_y) = (chip_x.as_deref() == Some(name.as_str()), chip_y.as_deref() == Some(name.as_str()));
+        let feels = match (for_x, for_y) {
+            (true, false) if chip_y.is_some() => "x",
+            (false, true) if chip_x.is_some() => "y",
+            _ => "xy",
+        };
+        accels.push(json!({"type": "adxl345", "cs": cs, "bus": n, "map": axes(s), "feels": feels}));
+    }
     if !accels.is_empty() {
         d.insert("accels".into(), Value::Array(accels));
     }

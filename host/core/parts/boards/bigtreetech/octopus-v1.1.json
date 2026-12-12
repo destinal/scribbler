@@ -1,7 +1,10 @@
 {
   "schema": "board",
   "id": "bigtreetech/octopus-v1.1",
-  "rev": 1,
+  "rev": 2,
+  "changes": {
+    "2": "Accelerometer on the EXP2 header: an ADXL345 wired to the header's SPI1 pins, with EXP2_4 (PA4) as its select line, is found and answers"
+  },
   "name": "BigTreeTech Octopus v1.1 (STM32F446)",
   "about": "A Voron's usual mainboard: eight socketed stepper drivers, four hot-end heaters and the bed's, five thermistors, six fans, on USB to the host computer. The F446 version (BTT also made one with an STM32F429: not this file), clocked from a 12 MHz crystal. Its chip can be emulated (an STM32F446 on its USB port) or simulated.",
   "chips": [
@@ -322,6 +325,15 @@
       },
       "note": "the neopixel plug; PB0 in BTT's configuration",
       "label": "functional"
+    },
+    "EXP2": {
+      "type": "spi",
+      "bus": 1,
+      "signals": {
+        "cs": "mcu.PA4"
+      },
+      "note": "the EXP2 display header's SPI1 (EXP2_2 PA5 clock, EXP2_6 PA7 MOSI, EXP2_1 PA6 MISO), with EXP2_4 (PA4, the display's SD card select) as the select line: where an accelerometer wired to the header goes ([adxl345] cs_pin: PA4, spi_bus: spi1)",
+      "label": "functional"
     }
   },
   "power": {
@@ -334,7 +346,7 @@
   "labels_known": true,
   "labels_about": "motor sockets, heaters, thermistors, BL TOUCH and POWER_DET are named as BTT's pin diagram prints them (\"printed\"); fans, end switch inputs and the neopixel plug by BTT's Klipper configuration for the board, the diagram showing them by J number only (\"functional\"). A motor socket takes a driver module of the user's choice: the part in it names the driver's type. The thermistor inputs' pull-ups are not in the diagram: not given here.",
   "sources": [
-    "Klipper's config/generic-bigtreetech-octopus-v1.1.cfg (v0.12.0-125: every pin above, the driver slots, the display headers)",
+    "Klipper's config/generic-bigtreetech-octopus-v1.1.cfg (v0.12.0-125: every pin above, the driver slots, the display headers; its board_pins aliases give the EXP2 pins)",
     "BTT's BIGTREETECH-OCTOPUS-V1.0 repository (github.com/bigtreetech/BIGTREETECH-OCTOPUS-V1.0)",
     "BTT's pin diagram Firmware/Klipper/Images/octopus_pinout.png (github.com/bigtreetech/BIGTREETECH-OCTOPUS-V1.0): the heaters, thermistors, BL TOUCH, POWER_DET, CAN, the driver sockets' pins",
     "BTT's Firmware/Klipper/generic-bigtreetech-octopus.cfg in the same repository: fans, end switch inputs, the neopixel pin"
