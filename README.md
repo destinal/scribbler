@@ -2482,10 +2482,9 @@ There are two ways to create one, matching the two kinds of system for it:
   built from public source and installed from one package, with no FlashForge file. Each model has
   its own package, which tells the printer its model, so nothing is asked on the touchscreen:
   OCFS-creator5-<version>.ingenic for the Creator 5, OCFS-creator5pro-<version>.ingenic for the
-  Pro (not a `-keep-spl` one, which has no partition table). The first release with a package per
-  model (0.1.1) isn't published yet, so for now build the package with OCFS's `./build.sh` and
-  give it to `create`; once it's published and scribbler has its checksum, `create` downloads it
-  (checked by size and SHA-256) unless you give one. The other model's package is refused; the
+  Pro (not a `-keep-spl` one, which has no partition table). If you don't give one, `create`
+  downloads OCFS 0.1.1's package for the model from the project's releases, checked by size and
+  SHA-256; you can also give a package you built with OCFS's `./build.sh`. The other model's package is refused; the
   older single package (0.1.0) is taken with a warning, and its first start asks for the model on
   the touchscreen. The printer starts as a board that was never programmed: an eMMC with the
   package on it and four chips with nothing in them. Its first start flashes the chips through

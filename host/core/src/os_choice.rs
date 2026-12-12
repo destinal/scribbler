@@ -507,8 +507,8 @@ mod tests {
 
     #[test]
     fn a_creator_5_from_its_storage_or_opencreator() {
-        // each model's own package; one that keeps the boot area is not offered; the per-model release is not published
-        // yet, so nothing is offered as a download
+        // each model's own package; one that keeps the boot area is not offered; the published release (0.1.1) is
+        // offered as a download besides the packages at hand
         let found = vec![
             f("OCFS-creator5-0.0.0-dev.ingenic", 1),
             f("OCFS-creator5-0.0.0-dev-keep-spl.ingenic", 2),
@@ -516,18 +516,18 @@ mod tests {
         ];
         let list = choices_in("flashforge-creator5", &all(), &found, &first_found(&found));
         let ids: Vec<&str> = list.iter().filter_map(|e| e["id"].as_str()).collect();
-        assert_eq!(ids, ["flashforge", "ocfs-0.0.0-dev"]);
+        assert_eq!(ids, ["flashforge", "ocfs-0.1.1", "ocfs-0.0.0-dev"]);
         assert_eq!(list[0]["where"], "yours");
         assert_eq!(list[0]["default"], true);
         assert_eq!(list[1]["model"], "flashforge-creator5-ocfs");
-        assert_eq!(list[1]["where"], "here");
+        assert_eq!(list[1]["where"], "download");
+        assert_eq!(list[2]["where"], "here");
         let list = choices_in("flashforge-creator5-pro", &all(), &found, &first_found(&found));
         let ids: Vec<&str> = list.iter().filter_map(|e| e["id"].as_str()).collect();
-        assert_eq!(ids, ["flashforge", "ocfs-0.0.1-dev"]);
+        assert_eq!(ids, ["flashforge", "ocfs-0.1.1", "ocfs-0.0.1-dev"]);
         assert_eq!(list[1]["model"], "flashforge-creator5-pro-ocfs");
-        // none at hand: where to get one, not a download
+        // none at hand: the release, as a download
         let list = choices_in("flashforge-creator5-pro", &all(), &[], &first_found(&[]));
-        assert_eq!(list[1]["where"], "missing");
-        assert!(list[1]["note"].as_str().unwrap().contains("./build.sh"));
+        assert_eq!(list[1]["where"], "download");
     }
 }
