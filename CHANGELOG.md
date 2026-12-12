@@ -26,7 +26,9 @@ What changed in each release of scribbler, newest first.
 - **Fix: an emulated RP2040 on USB lost every control request that carries data** (Klipper's `SET_LINE_CODING`, sent each time the port is opened): the data reached the chip before Klipper had read the request, and Klipper then waited for it with its request interrupt off. It went unnoticed until the computer rebooted, after which the board was never found again. A request's next packet now comes no sooner than the request itself has crossed the wire, as on a real bus, so the firmware has time to take it.
 - **Fix: a board on a Raspberry Pi's header UART froze the whole printer** when the Pi rebooted or had the port closed: the Pi's UART held back what the board sent instead of losing it, the board's emulator waited, and with it the printer's time, so the Pi never came back. What arrives while nothing on the Pi has the port open is now lost, as on the real wire.
 - **Fix: a Raspberry Pi 3B lost its SD card after rebooting itself** (MainsailOS's first start reboots once). The card now goes back to the SD host controller at every reset, as the Pi's own firmware puts it there.
-- **Known issue:** a new Raspberry Pi Zero 2 W printer can hang after the reboot of its first start (no network, nothing answers). Switching it off and on again gets past it.
+- **Known issues:**
+  - A new Raspberry Pi Zero 2 W printer can hang after the reboot of its first start (no network, nothing answers). Switching it off and on again gets past it.
+  - A K1 mainboard on a Raspberry Pi with your own Klipper build: the emulated chip runs at Creality's 120 MHz instead of the 72 MHz the build sets up, so Klipper shuts it down at the first move ("Missed scheduling of next digital out event"). With Creality's own firmware for the board it works with Klipper v0.14, once a `[temperature_sensor]` of type `temperature_mcu` for it is taken out: v0.14 refuses it with "MCU temperature not supported on gd32f303xe", as it would on the real board.
 
 ## 0.1.30 - 2026-12-12
 
