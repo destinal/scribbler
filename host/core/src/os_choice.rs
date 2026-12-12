@@ -106,12 +106,10 @@ fn group(model_id: &str, all: &[Value]) -> Vec<Value> {
 
 /// The file `create` takes for a model when nothing is chosen, if one is on this computer.
 fn default_file(model: &Value) -> Option<PathBuf> {
-    let files = strings(&model["firmware"]["files"]);
     if crate::ocfs::is_variant(model) {
-        let named: Vec<String> = model["firmware"]["fetch"]["file"].as_str().map(str::to_string).into_iter().collect();
-        return crate::firmware::find(&named).or_else(|| crate::firmware::find(&files));
+        return crate::ocfs::find_package(model);
     }
-    crate::firmware::find(&files)
+    crate::firmware::find(&strings(&model["firmware"]["files"]))
 }
 
 fn entry(key: &str, system: &str, version: Option<&str>, kind: &str, model: &Value) -> Value {
@@ -152,8 +150,13 @@ fn own_entries(member: &Value, c: &Value, found: &[Found], claimed: &[PathBuf], 
     let fetch_version = fetch_file.and_then(|f| version_in(f, pattern));
     let mut out: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    let mut files: Vec<&Found> =
-        found.iter().filter(|f| !claimed.contains(&f.path) && patterns.iter().any(|p| matches(p, &f.rel))).collect();
+    // (an OCFS package that keeps the boot area is not one to make a printer from)
+    let ocfs = crate::ocfs::is_variant(member);
+    let mut files: Vec<&Found> = found
+        .iter()
+        .filter(|f| !claimed.contains(&f.path) && patterns.iter().any(|p| matches(p, &f.rel)))
+        .filter(|f| !(ocfs && crate::ocfs::keeps_boot_area(&f.path)))
+        .collect();
     // (the default file first, so that of copies of one version it is the one listed)
     files.sort_by_key(|f| default != Some(f.path.as_path()));
     for f in files {
@@ -183,7 +186,8 @@ fn own_entries(member: &Value, c: &Value, found: &[Found], claimed: &[PathBuf], 
         out.push(e);
     }
     // what `create` downloads when the file is not here: the version it pins, or the newest the maker lists
-    let fetchable = fw["fetch"].is_string() || fw["fetch"].is_object();
+    // (an OCFS package named before its release is published has no SHA-256: never downloaded)
+    let fetchable = (fw["fetch"].is_string() || fw["fetch"].is_object()) && (!ocfs || crate::ocfs::published(member));
     let pinned_here = fetch_version.as_ref().is_some_and(|v| seen.contains(v));
     if fetchable && !pinned_here && (fetch_version.is_some() || out.is_empty()) {
         let mut e = entry(&key, &system, fetch_version.as_deref(), "stock", member);
@@ -503,13 +507,27 @@ mod tests {
 
     #[test]
     fn a_creator_5_from_its_storage_or_opencreator() {
-        let found = vec![f("OCFS-creator5-0.0.0-dev.ingenic", 1)];
+        // each model's own package; one that keeps the boot area is not offered; the per-model release is not published
+        // yet, so nothing is offered as a download
+        let found = vec![
+            f("OCFS-creator5-0.0.0-dev.ingenic", 1),
+            f("OCFS-creator5-0.0.0-dev-keep-spl.ingenic", 2),
+            f("OCFS-creator5pro-0.0.1-dev.ingenic", 3),
+        ];
         let list = choices_in("flashforge-creator5", &all(), &found, &first_found(&found));
         let ids: Vec<&str> = list.iter().filter_map(|e| e["id"].as_str()).collect();
-        assert_eq!(ids, ["flashforge", "ocfs-0.1.0", "ocfs-0.0.0-dev"]);
+        assert_eq!(ids, ["flashforge", "ocfs-0.0.0-dev"]);
         assert_eq!(list[0]["where"], "yours");
         assert_eq!(list[0]["default"], true);
         assert_eq!(list[1]["model"], "flashforge-creator5-ocfs");
-        assert_eq!(list[1]["where"], "download");
+        assert_eq!(list[1]["where"], "here");
+        let list = choices_in("flashforge-creator5-pro", &all(), &found, &first_found(&found));
+        let ids: Vec<&str> = list.iter().filter_map(|e| e["id"].as_str()).collect();
+        assert_eq!(ids, ["flashforge", "ocfs-0.0.1-dev"]);
+        assert_eq!(list[1]["model"], "flashforge-creator5-pro-ocfs");
+        // none at hand: where to get one, not a download
+        let list = choices_in("flashforge-creator5-pro", &all(), &[], &first_found(&[]));
+        assert_eq!(list[1]["where"], "missing");
+        assert!(list[1]["note"].as_str().unwrap().contains("./build.sh"));
     }
 }

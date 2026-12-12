@@ -86,7 +86,7 @@ and a print.
 | **Snapmaker U1** | **Rockchip RK3562 (64-bit)** | **works** (2026-12-03; simulated chips 2026-12-05) | made from Snapmaker's own update file (fetched and checked): its screen by touch, Wi-Fi, its five chips on Snapmaker's firmware, tool changes through all four heads, the whole first-start "Device Calibration" (recipe u1-stock), a one- and a two-colour test print to "complete"; Snapmaker's own updater from a USB stick (the chips re-flashed through their ROM's loader, the other slot written); the community's Extended Firmware, and AFC's build of it, by recipes; a Creality CFS on a USB to RS-485 adapter feeding a tool head under AFC (recipe u1-afc-cfs, 2026-12-06). Not simulated: the feeders' motors, the purifier, the camera, the spool tag readers |
 | **QIDI Plus 4** | **Rockchip RK3328 (64-bit)** | **works** (2026-12-09; mainboard chip simulated, and emulated) | QIDI's eMMC image (you supply it) and Klipper v0.12.0-65 built from source for its two chips: Klipper ready, homing, Z_TILT_ADJUST on its two Z motors, the filament width sensor, a short print through QIDI's own PRINT_START (nozzle wipe, 9 x 9 bed mesh) to the end - with the mainboard chip simulated, and again with it emulated. Our adb over its network (2026-12-10). Its touch screen simulated (our model of the panel, the default for new printers; `screen=emulated` runs the panel's own firmware): taps, QIDI's offline update of the screen program, a print to the end and an hour's run (2026-12-11). The chamber heater not brought to temperature. |
 | **FlashForge Creator 5 Pro**, Creator 5 - on OpenCreator | **Ingenic X2600** | **works** (2026-12-04; simulated chips) | made from a printer's eMMC image with OpenCreator (Kalico) on it - you supply it: FlashForge publishes no firmware to download. The four chips on OpenCreator's Kalico builds, Klipper ready, homing, four-tool changes, FlashForge's tool-offset calibration, eddy probes and bed mesh, heaters, a two-tool print, Wi-Fi (its own RTL8821CU), its camera, buzzer, doors and accelerometer. Not run yet: FlashForge's own stock firmware |
-| **Creator 5, Creator 5 Pro from OpenCreator from Scratch** (OCFS) | **Ingenic X2600** | **works** (2026-12-05; simulated chips) | made from OCFS's package alone, no FlashForge file: an erased eMMC and four erased chips; the first start flashes the chips through their boot loaders, asks for the model on the touchscreen, downloads and installs, restarts on its own and reaches Klipper ready (recipes creator5-ocfs and creator5-pro-ocfs, about 1 h each, on OCFS development packages); then G28 and a two-tool print to complete. OCFS's first published package (0.1.0) is what `create` now fetches when none is given |
+| **Creator 5, Creator 5 Pro from OpenCreator from Scratch** (OCFS) | **Ingenic X2600** | **works** (2026-12-05; simulated chips) | made from OCFS's package alone, no FlashForge file: an erased eMMC and four erased chips; the first start flashes the chips through their boot loaders, downloads and installs, restarts on its own and reaches Klipper ready (recipes creator5-ocfs and creator5-pro-ocfs, about 1 h each, on OCFS development packages); then G28 and a two-tool print to complete. Each model has its own package, which tells the printer its model; until OCFS publishes those (0.1.1), build the package and give it to `create` |
 | Your own Klipper printer on a **Raspberry Pi 3B** (generic-pi3b) | Broadcom BCM2837 | **works** (2026-12-09; Wi-Fi 2026-12-11) | MainsailOS 3.0.2 with a BTT Octopus on USB: Klipper ready, a short print; on Ethernet or on its own Wi-Fi (BCM43438), set up at create as Raspberry Pi Imager would; a reboot from inside the Pi |
 | Your own Klipper printer on a **Raspberry Pi Zero 2 W** (generic-pi02w) | Broadcom BCM2710A1 (RP3A0) | untested (2026-12-12) | MainsailOS 3.0.2: Wi-Fi (43436P) joined, Mainsail, Klipper ready, a short print with homing (fast heating) with a BTT SKR Pico (RP2040) on its USB port (also after three reboots from inside the Pi) or on its header UART (emulated or simulated), and with a BTT Octopus on USB, straight in or behind a hub. |
 | Ender-3 V3 Neo, K1 Max 2025, K1C 2025 | Ingenic X2600 | blocked | their kernel and Creality's own programs are encrypted with a key the printer holds (HANDOFF, "K1C 2025") |
@@ -2478,16 +2478,22 @@ levelBoard). The Creator 5 Pro adds a chamber heater, filtration, and door and l
 
 There are two ways to create one, matching the two kinds of system for it:
 
-- **OpenCreator from Scratch (OCFS)** (`flashforge-creator5-ocfs`, `...-pro-ocfs`): a whole
-  system built from public source and installed from one package, with no FlashForge file.
-  `create` downloads OCFS's published package (OCFS-creator5-0.1.0.ingenic, checked by size and
-  SHA-256) unless you give one. The printer starts as a board that was never programmed: an eMMC
-  with the package on it and four chips with nothing in them. Its first start flashes the chips
-  through their boot loaders, asks on the touchscreen which model it is, downloads OpenCreator's
-  files and Kalico from GitHub at the commits the package pins, restarts on its own and installs
-  them, then downloads Moonraker, Fluidd, Mainsail and Entware - so it needs the internet, over a
-  USB Ethernet adapter in the printer's USB port (an accessory; a never-programmed printer has no
-  stored Wi-Fi). The recipes creator5-ocfs and creator5-pro-ocfs take it through that start.
+- **OpenCreator from Scratch (OCFS)** (`flashforge-creator5-ocfs`, `...-pro-ocfs`): a whole system
+  built from public source and installed from one package, with no FlashForge file. Each model has
+  its own package, which tells the printer its model, so nothing is asked on the touchscreen:
+  OCFS-creator5-<version>.ingenic for the Creator 5, OCFS-creator5pro-<version>.ingenic for the
+  Pro (not a `-keep-spl` one, which has no partition table). The first release with a package per
+  model (0.1.1) isn't published yet, so for now build the package with OCFS's `./build.sh` and
+  give it to `create`; once it's published and scribbler has its checksum, `create` downloads it
+  (checked by size and SHA-256) unless you give one. The other model's package is refused; the
+  older single package (0.1.0) is taken with a warning, and its first start asks for the model on
+  the touchscreen. The printer starts as a board that was never programmed: an eMMC with the
+  package on it and four chips with nothing in them. Its first start flashes the chips through
+  their boot loaders, downloads OpenCreator's files and Kalico from GitHub at the commits the
+  package pins, restarts on its own and installs them, then downloads Moonraker, Fluidd, Mainsail
+  and Entware - so it needs the internet, over a USB Ethernet adapter in the printer's USB port
+  (an accessory; a never-programmed printer has no stored Wi-Fi). The recipes creator5-ocfs and
+  creator5-pro-ocfs take it through that start.
 - **A printer's own eMMC** (`flashforge-creator5`, `...-pro`): FlashForge publishes no image or
   update to download, so this is created from an eMMC image (`tools/c5-disk.py` makes one from a
   folder of `dd` dumps) and the four chips' firmware from a folder (`chips=DIR`: OpenCreator's
@@ -2510,7 +2516,7 @@ Tested: on OpenCreator (Kalico, 2026-12-04) homing, four-tool changes, FlashForg
 calibration, the eddy probes and a bed mesh, the heaters, a two-tool print, Wi-Fi, the camera,
 the buzzer, the doors and the accelerometer; from OCFS development packages (2026-12-05) both
 models' whole first start by their recipes, then G28 and a two-tool print to complete, with the
-chips simulated. Not tested: FlashForge's own stock firmware on it; OCFS's published 0.1.0 package
+chips simulated. Not tested: FlashForge's own stock firmware on it; a published OCFS package
 taken through its whole first start here; anything on a physical printer. Two settings change
 files on such a printer's disk and are off unless chosen: `keep_machine` (the start-up script's
 model line, for an image made into the other model) and `camera_conf` (for an image without

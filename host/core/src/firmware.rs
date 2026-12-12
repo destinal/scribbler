@@ -655,8 +655,9 @@ mod tests {
             // one file by its address: over https, with the md5 the download is checked against, and found again once fetched
             if let Some(url) = m["firmware"]["fetch"]["url"].as_str() {
                 let file = m["firmware"]["fetch"]["file"].as_str().unwrap();
-                if m["firmware"]["fetch"]["sha256"].is_string() {
-                    // (or with a SHA-256 of its own: `fetch_checked`, kept under its own name)
+                if m["firmware"]["fetch"]["sha256"].is_string() || crate::ocfs::is_variant(m) {
+                    // (or with a SHA-256 of its own: `fetch_checked`, kept under its own name; an OCFS package named
+                    // before its release is published has none yet, and is not fetched until it has: `ocfs::published`)
                     assert!(
                         url.starts_with("https://")
                             && url.ends_with(file)

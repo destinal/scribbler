@@ -565,8 +565,7 @@ pub fn plan(model: &Value, online: bool) -> Result<Value> {
     let mut files: Vec<Value> = Vec::new();
     let at = |p: Option<PathBuf>| p.map(|p| p.display().to_string());
     // the update (or package) itself: on this computer, where `create` looks for it
-    let named: Vec<String> = f["file"].as_str().map(str::to_string).into_iter().collect();
-    let local = find(&strings(&fw["files"])).or_else(|| if crate::ocfs::is_variant(model) { find(&named) } else { None });
+    let local = if crate::ocfs::is_variant(model) { crate::ocfs::find_package(model) } else { find(&strings(&fw["files"])) };
     let item = |file: &str, from: String, url: &str, size: Option<u64>, check: &str, tested: bool| {
         json!({"role": "update", "file": file, "from": from, "host": crate::doctor::host_of(url), "url": (!url.is_empty()).then_some(url),
                "size": size.filter(|s| *s > 0), "check": check, "tested": tested, "local": at(local.clone()), "fetch": local.is_none()})
@@ -584,6 +583,12 @@ pub fn plan(model: &Value, online: bool) -> Result<Value> {
         );
         it["version"] = json!(x.version);
         files.push(it);
+    } else if crate::ocfs::is_variant(model) && !crate::ocfs::published(model) {
+        // an OCFS package named before its release is published: no SHA-256 to check it by, so never downloaded
+        files.push(json!({"role": "supplied", "file": local.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string())
+            .or_else(|| f["file"].as_str().map(str::to_string)).unwrap_or_else(|| strings(&fw["files"]).join(", ")),
+            "from": format!("You provide this file: it is {}", crate::ocfs::NOT_PUBLISHED), "host": null, "url": null, "size": null, "check": "",
+            "tested": false, "local": at(local.clone()), "fetch": false}));
     } else if let (Some(url), Some(file)) = (f["url"].as_str(), f["file"].as_str()) {
         let check = match (f["sha256"].is_string(), f["description"].is_string()) {
             (true, true) => "size and SHA-256 (also in the maker's description)",

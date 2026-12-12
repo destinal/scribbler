@@ -144,8 +144,11 @@ pub fn models_listed() -> Value {
         m["systems"] = json!(crate::os_choice::choices_found(m["id"].as_str().unwrap_or(""), &plain, &found));
         let files: Vec<String> =
             m["firmware"]["files"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
-        m["firmware_at_hand"] = json!(firmware::find(&files).is_some());
-        m["can_fetch"] = json!(m["firmware"]["fetch"].is_string() || m["firmware"]["fetch"].is_object());
+        let ocfs = crate::ocfs::is_variant(m);
+        m["firmware_at_hand"] = json!(if ocfs { crate::ocfs::find_package(m).is_some() } else { firmware::find(&files).is_some() });
+        // (an OCFS package named before its release is published: never downloaded, as it has no SHA-256 to check)
+        m["can_fetch"] =
+            json!((m["firmware"]["fetch"].is_string() || m["firmware"]["fetch"].is_object()) && (!ocfs || crate::ocfs::published(m)));
         // whether a printer of it can be made at all (a model the emulator cannot run yet says why not in "why")
         m["can_make"] = json!(m["state"] != "not yet" && m["pad"].is_string());
         if let Some(b) = Board::of_model(m) {

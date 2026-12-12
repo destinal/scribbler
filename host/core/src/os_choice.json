@@ -21,7 +21,7 @@
   "qidi-plus4": {"version": "(?i)plus4_(\\d+_\\d+_\\d+)\\.img$"},
   "snapmaker-u1": {"version": "^U1_(\\d+(?:\\.\\d+)+)_"},
   "flashforge-creator5-ocfs": {"key": "ocfs", "name": "OpenCreator from Scratch", "version": "^OCFS-creator5-(.+)\\.ingenic$"},
-  "flashforge-creator5-pro-ocfs": {"key": "ocfs", "name": "OpenCreator from Scratch", "version": "^OCFS-creator5-(.+)\\.ingenic$"}
+  "flashforge-creator5-pro-ocfs": {"key": "ocfs", "name": "OpenCreator from Scratch", "version": "^OCFS-creator5pro-(.+)\\.ingenic$"}
  },
  "others": [
   {"key": "extended", "name": "U1 Extended Firmware", "kind": "community", "models": ["snapmaker-u1"],

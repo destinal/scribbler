@@ -221,11 +221,86 @@ pub fn write_emmc(package: &Path, image: &Path, say: &dyn Fn(&str)) -> Result<Pa
     Ok(p)
 }
 
-/// The version in a package's file name ("OCFS-creator5-0.1.0.ingenic" -> "0.1.0").
+/// The version in a package's file name ("OCFS-creator5-0.1.0.ingenic", "OCFS-creator5pro-0.1.1.ingenic" -> "0.1.0", "0.1.1").
 pub fn version_of(file: &Path) -> Option<String> {
     let name = file.file_name()?.to_string_lossy().to_string();
-    let v = name.strip_suffix(".ingenic")?.strip_prefix("OCFS-creator5-")?;
+    let rest = name.strip_suffix(".ingenic")?;
+    let v = rest.strip_prefix("OCFS-creator5pro-").or_else(|| rest.strip_prefix("OCFS-creator5-"))?;
     (!v.is_empty()).then(|| v.to_string())
+}
+
+/// A package that leaves the board's boot area as it is ("OCFS-creator5-0.1.1-keep-spl.ingenic"): it has no partition
+/// table, so a printer is never made from one.
+pub fn keeps_boot_area(file: &Path) -> bool {
+    file.file_name().is_some_and(|n| n.to_string_lossy().ends_with("-keep-spl.ingenic"))
+}
+
+/// The model OCFS's packages call a scribbler model by ("Creator5", "Creator5Pro"): the model it is a variant of.
+fn ocfs_model(model: &Value) -> Option<&'static str> {
+    match model["variant_of"].as_str()? {
+        "flashforge-creator5" => Some("Creator5"),
+        "flashforge-creator5-pro" => Some("Creator5Pro"),
+        _ => None,
+    }
+}
+
+/// "Creator 5 Pro" of "Creator5Pro".
+fn model_words(ocfs: &str) -> String {
+    match ocfs {
+        "Creator5" => "Creator 5".to_string(),
+        "Creator5Pro" => "Creator 5 Pro".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Whether this version of the program can download the model's package: only one it knows the SHA-256 of
+/// ("fetch": {"url", "file", "size", "sha256"}). A release named before it is published has none, and is never
+/// downloaded unchecked.
+pub fn published(model: &Value) -> bool {
+    let f = &model["firmware"]["fetch"];
+    f["url"].is_string() && f["file"].is_string() && f["sha256"].is_string()
+}
+
+/// What to do while the model's package is not published.
+pub const NOT_PUBLISHED: &str = "not published yet: build it with OpenCreator from Scratch's ./build.sh and give the file";
+
+/// The model's package in the firmware folders: the one models.json names first, else the last by name of its
+/// "files" (never a package that keeps the boot area).
+pub fn find_package(model: &Value) -> Option<PathBuf> {
+    find_package_in(model, &crate::paths::firmware_dirs())
+}
+
+fn find_package_in(model: &Value, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let fw = &model["firmware"];
+    let named: Vec<String> = fw["fetch"]["file"].as_str().map(str::to_string).into_iter().collect();
+    let files = crate::firmware::strings(&fw["files"]);
+    let find = |patterns: &[String]| {
+        dirs.iter().find_map(|d| {
+            patterns.iter().find_map(|p| {
+                let (dir, file) = match p.rsplit_once('/') {
+                    Some((sub, file)) => (d.join(sub), file),
+                    None => (d.clone(), p.as_str()),
+                };
+                crate::cfg::matching(&dir, file).into_iter().rfind(|f| !keeps_boot_area(f))
+            })
+        })
+    };
+    find(&named).or_else(|| find(&files))
+}
+
+/// The model a package names: the second sector of its ota image, "ocfs-model=Creator5" and a newline (OCFS's
+/// ingenic/pack.py). None for a package from before each model had its own (0.1.0), which names none.
+pub fn model_named(package: &Path) -> Result<Option<String>> {
+    let file = File::open(package).with_context(|| format!("opening {}", package.display()))?;
+    let mut z =
+        zip::ZipArchive::new(file).map_err(|e| anyhow!("{} is not an OCFS package (a zip of Ingenic's cloner): {e}", package.display()))?;
+    let p = read(&mut z)?;
+    let Some(ota) = p.policies.iter().find(|q| q.label == "ota") else { return Ok(None) };
+    let mut head = Vec::new();
+    z.by_name(&ota.member)?.take(2 * SECTOR).read_to_end(&mut head)?;
+    let Some(second) = head.get(SECTOR as usize..) else { return Ok(None) };
+    let line = second.split(|&b| b == 0).next().unwrap_or(&[]).split(|&b| b == b'\n').next().unwrap_or(&[]);
+    Ok(line.strip_prefix(b"ocfs-model=").map(|m| String::from_utf8_lossy(m).to_string()).filter(|m| plain_name(m)))
 }
 
 /// The package for a model: one found in the firmware folders (the model's "files"), else the
@@ -234,14 +309,13 @@ pub fn version_of(file: &Path) -> Option<String> {
 pub fn package_for(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
     let fw = &model["firmware"];
     let fetch = &fw["fetch"];
-    let pinned = fetch["sha256"].as_str();
-    let files: Vec<String> = fw["files"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
-    // (the pinned package by its name first; else any found)
-    let named: Vec<String> = fetch["file"].as_str().map(str::to_string).into_iter().collect();
-    if let Some(at_hand) = crate::firmware::find(&named).or_else(|| crate::firmware::find(&files)) {
+    let files = crate::firmware::strings(&fw["files"]);
+    if let Some(at_hand) = find_package(model) {
         return Ok(at_hand);
     }
-    if let (Some(url), Some(file), Some(sha256)) = (fetch["url"].as_str(), fetch["file"].as_str(), pinned) {
+    if let (true, Some(url), Some(file), Some(sha256)) =
+        (published(model), fetch["url"].as_str(), fetch["file"].as_str(), fetch["sha256"].as_str())
+    {
         say("fetching the OpenCreator from Scratch package from the project's GitHub releases");
         return crate::firmware::fetch_checked(
             url,
@@ -251,6 +325,15 @@ pub fn package_for(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
             None,
             &crate::paths::firmware_dirs()[0],
             say,
+        );
+    }
+    if let Some(file) = fetch["file"].as_str() {
+        bail!(
+            "no OpenCreator from Scratch package for the {}: {file} is {NOT_PUBLISHED} when making the printer \
+             (scribbler create NAME {} FILE), or put it into {}",
+            model_words(ocfs_model(model).unwrap_or("printer")),
+            model["id"].as_str().unwrap_or("MODEL"),
+            crate::paths::firmware_dirs()[0].display()
         );
     }
     bail!(
@@ -308,10 +391,30 @@ pub struct Made {
 /// package, its chips erased, and an empty configuration folder.
 pub fn new_printer(model: &Value, package: &Path, dir: &Path, say: &dyn Fn(&str)) -> Result<Made> {
     if !package.is_file() {
-        bail!("{} is not a file: an OpenCreator from Scratch package (OCFS-creator5-<version>.ingenic) is needed", package.display());
+        bail!(
+            "{} is not a file: an OpenCreator from Scratch package (OCFS-creator5-<version>.ingenic or OCFS-creator5pro-<version>.ingenic) is needed",
+            package.display()
+        );
+    }
+    let name = package.file_name().unwrap_or_default().to_string_lossy().to_string();
+    if keeps_boot_area(package) {
+        bail!("{name} keeps the printer's own boot area and has no partition table, so it can't make a printer: use the package without -keep-spl in its name");
+    }
+    // each model has its own package, which names its model (an older package names none: its first start asks)
+    let want = ocfs_model(model);
+    match (model_named(package)?, want) {
+        (Some(named), Some(want)) if named != want => bail!(
+            "{name} is OpenCreator from Scratch's package for the {}, not the {}: each model needs its own package (OCFS-{}-<version>.ingenic)",
+            model_words(&named),
+            model_words(want),
+            want.to_ascii_lowercase()
+        ),
+        (Some(named), _) => say(&format!("the package is for the {}", model_words(&named))),
+        (None, _) => say(
+            "warning: the package names no model (it is from before each model had its own package): its first start asks for the model on the touchscreen",
+        ),
     }
     let sha256 = crate::firmware::file_sha256(package)?;
-    let name = package.file_name().unwrap_or_default().to_string_lossy().to_string();
     let pinned = model["firmware"]["fetch"]["sha256"].as_str();
     let known = pinned.is_some_and(|p| p.eq_ignore_ascii_case(&sha256));
     say(&format!(
@@ -392,6 +495,36 @@ mod tests {
         b[1024..1024 + entries.len()].copy_from_slice(&entries);
         b.extend_from_slice(b"SPL");
         b
+    }
+
+    /// An ota image as OCFS's ingenic/pack.py writes it: "ota:kernel", and in a second sector the model, if any.
+    fn ota(model: Option<&str>) -> Vec<u8> {
+        let mut b = b"ota:kernel".to_vec();
+        b.resize(512, 0);
+        if let Some(m) = model {
+            let mut second = format!("ocfs-model={m}\n").into_bytes();
+            second.resize(512, 0);
+            b.extend_from_slice(&second);
+        }
+        b
+    }
+
+    /// A package with a boot area, a kernel and an ota image naming `model`.
+    fn package(model: Option<&str>) -> Vec<u8> {
+        zip_of(&[
+            ("configs/platforms.cfg", PLAT),
+            (
+                "configs/x2600/b.cfg",
+                &cfg(&[
+                    ("uboot", "0x0", "\"P|boot.bin\"", "1"),
+                    ("kernel", "0x100000", "\"P|xImage\"", "1"),
+                    ("ota", "0x400000", "\"P|ota.bin\"", "1"),
+                ]),
+            ),
+            ("images/boot.bin", &boot(16384)),
+            ("images/xImage", b"a kernel"),
+            ("images/ota.bin", &ota(model)),
+        ])
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -530,25 +663,14 @@ mod tests {
             assert!(model["firmware"]["files"].as_array().unwrap().iter().all(|f| f.as_str().unwrap().ends_with(".ingenic")), "{id}");
             let d = scratch(id);
             let sectors = 16384u64;
-            let pkg = zip_of(&[
-                ("configs/platforms.cfg", PLAT),
-                (
-                    "configs/x2600/b.cfg",
-                    &cfg(&[
-                        ("uboot", "0x0", "\"P|boot.bin\"", "1"),
-                        ("kernel", "0x100000", "\"P|xImage\"", "1"),
-                        ("ota", "0x400000", "\"P|ota.bin\"", "1"),
-                    ]),
-                ),
-                ("images/boot.bin", &boot(sectors)),
-                ("images/xImage", b"a kernel"),
-                ("images/ota.bin", b"ota:kernel"),
-            ]);
-            let file = d.join("OCFS-creator5-9.9.9.ingenic");
-            std::fs::write(&file, &pkg).unwrap();
+            let named = ocfs_model(&model).unwrap();
+            let file = d.join(format!("OCFS-{}-9.9.9.ingenic", named.to_ascii_lowercase()));
+            std::fs::write(&file, package(Some(named))).unwrap();
             let dir = d.join("printer");
             std::fs::create_dir_all(&dir).unwrap();
-            let made = new_printer(&model, &file, &dir, &|_| {}).unwrap();
+            let said = std::cell::RefCell::new(Vec::new());
+            let made = new_printer(&model, &file, &dir, &|l| said.borrow_mut().push(l.to_string())).unwrap();
+            assert!(said.borrow().iter().any(|l| l == &format!("the package is for the {}", model_words(named))), "{id}");
             let mut files = Vec::new();
             files_under(&dir, &dir, &mut files);
             assert_eq!(files, ["disk.img", "fw/eBoard.hex", "fw/heaterBoard.hex", "fw/levelBoard.hex", "fw/mainBoardGD.hex"], "{id}");
@@ -563,7 +685,7 @@ mod tests {
             let mut want = vec![0u8; (sectors * 512) as usize];
             want[..boot(sectors).len()].copy_from_slice(&boot(sectors));
             want[0x100000..0x100008].copy_from_slice(b"a kernel");
-            want[0x400000..0x40000a].copy_from_slice(b"ota:kernel");
+            want[0x400000..0x400400].copy_from_slice(&ota(Some(named)));
             let end = want.len();
             let (entries, mut header) = (want[1024..2048].to_vec(), want[512..1024].to_vec());
             want[end - 3 * 512..end - 512].copy_from_slice(&entries);
@@ -596,7 +718,67 @@ mod tests {
             }
             assert_eq!(data, [(at, vec![0xff])], "{family}");
         }
+    }
+
+    #[test]
+    fn versions_and_packages_that_keep_the_boot_area() {
         assert_eq!(version_of(Path::new("/x/OCFS-creator5-0.1.0.ingenic")).as_deref(), Some("0.1.0"));
+        assert_eq!(version_of(Path::new("/x/OCFS-creator5pro-0.1.1.ingenic")).as_deref(), Some("0.1.1"));
         assert_eq!(version_of(Path::new("other.ingenic")), None);
+        assert!(keeps_boot_area(Path::new("/x/OCFS-creator5pro-0.1.1-keep-spl.ingenic")));
+        assert!(!keeps_boot_area(Path::new("/x/OCFS-creator5pro-0.1.1.ingenic")));
+        // in the firmware folders: the model's own package, never one that keeps the boot area, nor the other model's
+        let d = scratch("find");
+        let (pro, plain) =
+            (crate::machine::model("flashforge-creator5-pro-ocfs").unwrap(), crate::machine::model("flashforge-creator5-ocfs").unwrap());
+        std::fs::write(d.join("OCFS-creator5pro-0.1.2-keep-spl.ingenic"), b"k").unwrap();
+        assert_eq!(find_package_in(&pro, std::slice::from_ref(&d)), None);
+        std::fs::write(d.join("OCFS-creator5pro-0.1.1.ingenic"), b"p").unwrap();
+        assert_eq!(find_package_in(&pro, std::slice::from_ref(&d)), Some(d.join("OCFS-creator5pro-0.1.1.ingenic")));
+        assert_eq!(find_package_in(&plain, std::slice::from_ref(&d)), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_package_for_the_other_model_is_refused_and_one_that_names_none_is_taken_with_a_warning() {
+        let d = scratch("models");
+        let pro = crate::machine::model("flashforge-creator5-pro-ocfs").unwrap();
+        let file = d.join("OCFS-creator5-9.9.9.ingenic");
+        std::fs::write(&file, package(Some("Creator5"))).unwrap();
+        assert_eq!(model_named(&file).unwrap().as_deref(), Some("Creator5"));
+        let err = format!("{:#}", new_printer(&pro, &file, &d.join("p1"), &|_| {}).err().unwrap());
+        assert!(
+            err.contains("package for the Creator 5, not the Creator 5 Pro") && err.contains("OCFS-creator5pro-<version>.ingenic"),
+            "{err}"
+        );
+        assert!(!d.join("p1").join("disk.img").exists());
+        // the one-package form (0.1.0): no model named
+        std::fs::write(&file, package(None)).unwrap();
+        assert_eq!(model_named(&file).unwrap(), None);
+        std::fs::create_dir_all(d.join("p2")).unwrap();
+        let said = std::cell::RefCell::new(Vec::new());
+        new_printer(&pro, &file, &d.join("p2"), &|l| said.borrow_mut().push(l.to_string())).unwrap();
+        assert!(said.borrow().iter().any(|l| l.starts_with("warning: the package names no model") && l.contains("touchscreen")));
+        // a package that keeps the boot area: not one to make a printer from
+        let keep = d.join("OCFS-creator5pro-9.9.9-keep-spl.ingenic");
+        std::fs::write(&keep, package(Some("Creator5Pro"))).unwrap();
+        assert!(
+            format!("{:#}", new_printer(&pro, &keep, &d.join("p3"), &|_| {}).err().unwrap()).contains("keeps the printer's own boot area")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_unpublished_package_is_never_downloaded() {
+        // a release named before it is published: no SHA-256, so not downloadable
+        let mut m = crate::machine::model("flashforge-creator5-pro-ocfs").unwrap();
+        m["firmware"]["fetch"] =
+            json!({"file": "OCFS-creator5pro-9.9.9.ingenic", "url": "https://example.invalid/OCFS-creator5pro-9.9.9.ingenic"});
+        m["firmware"]["files"] = json!(["OCFS-nothing-here-*.ingenic"]);
+        assert!(!published(&m));
+        let err = format!("{:#}", package_for(&m, &|_| {}).unwrap_err());
+        assert!(err.contains("not published yet") && err.contains("./build.sh"), "{err}");
+        m["firmware"]["fetch"]["sha256"] = json!("00");
+        assert!(published(&m));
     }
 }

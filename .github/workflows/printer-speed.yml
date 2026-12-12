@@ -43,7 +43,8 @@ permissions:
   actions: read
 
 env:
-  # OpenCreator from Scratch's package (models.json's flashforge-creator5-ocfs fetches the same)
+  # OpenCreator from Scratch's published package (the older single package; models.json's flashforge-creator5-ocfs names
+  # the per-model 0.1.1, which scribbler fetches once it is published)
   OCFS_URL: https://github.com/destinal/OpenCreator-from-Scratch/releases/download/v0.1.0/OCFS-creator5-0.1.0.ingenic
   OCFS_FILE: OCFS-creator5-0.1.0.ingenic
   OCFS_SHA256: a5e8b765f3d15906e9475a0e397393c1c9cc4a6084a0e43d4bbec9172654897c
