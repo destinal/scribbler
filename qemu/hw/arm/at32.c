@@ -146,6 +146,9 @@ typedef struct Otg {
     uint8_t told[16][UCL_MAX_BODY];
     uint8_t told_len[16];
     unsigned dropped;
+    /* what came over the cable before the chip's time got to its moment (otg_cable_receive()) */
+    GQueue held;
+    QEMUTimer *hold_timer;
 } Otg;
 
 /* ---- the coil ---- */
@@ -684,9 +687,8 @@ static int otg_cable_can_receive(void *opaque)
     return 4096;
 }
 
-static void otg_cable_receive(void *opaque, const uint8_t *buf, int size)
+static void otg_cable_take(Otg *u, const uint8_t *buf, int size)
 {
-    Otg *u = opaque;
     unsigned body;
 
     while (ucl_parse(&u->parser, &buf, &size, &body)) {
@@ -695,6 +697,57 @@ static void otg_cable_receive(void *opaque, const uint8_t *buf, int size)
             otg_cable_message(u, u->parser.buf[0], u->parser.buf[1], u->parser.buf + UCL_HEADER, body);
         }
     }
+}
+
+/*
+ * The cable's pieces reach the chip when its time is at their moment, as the F103's (stm32_usbfs.c, cable_receive(): the
+ * reasons are there) and a UART's.  Handed over at once, an STM32F446 (Klipper on an Octopus) 3 to 21 ms behind the
+ * host's time got moves before its queue had room for them by its own clock: "Move queue overflow" with Klipper's
+ * steps compressed to 2 us (a step-timing phase correction) at 180-220 mm/s, 2026-12-11.  At once when the emulator is
+ * not behind; SCRIBBLER_LINE_HOLD=0 hands everything over as it comes.
+ */
+typedef struct OtgHeld {
+    int64_t at;
+    int len;
+    uint8_t data[];
+} OtgHeld;
+
+static void otg_hold_run(void *opaque)
+{
+    Otg *u = opaque;
+    OtgHeld *h;
+
+    while ((h = g_queue_peek_head(&u->held))) {
+        if (h->at > qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) {
+            timer_mod(u->hold_timer, h->at);
+            return;
+        }
+        g_queue_pop_head(&u->held);
+        otg_cable_take(u, h->data, h->len);
+        g_free(h);
+    }
+}
+
+static void otg_cable_receive(void *opaque, const uint8_t *buf, int size)
+{
+    Otg *u = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t at = u->chip->hq_off ? now : MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
+    OtgHeld *h, *last = g_queue_peek_tail(&u->held);
+
+    if (!last && at <= now) {
+        otg_cable_take(u, buf, size);
+        return;
+    }
+    if (!u->hold_timer) {
+        u->hold_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, otg_hold_run, u);
+    }
+    h = g_malloc(sizeof(*h) + size);
+    h->at = last ? MAX(at, last->at) : at;
+    h->len = size;
+    memcpy(h->data, buf, size);
+    g_queue_push_tail(&u->held, h);
+    otg_hold_run(u);
 }
 
 static void otg_cable_event(void *opaque, QEMUChrEvent event)
