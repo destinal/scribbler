@@ -436,6 +436,35 @@ pub fn keep_adb(image: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// The line OpenCreator from Scratch's first boot writes on the console as it sets usershare up
+/// (its docs/console-lines.md), which includes putting OpenCreator's own driver.sh in place.
+const OCFS_SETS_UP_USERSHARE: &str = "ocfs first boot: OCFS ";
+
+/// Why adb does not answer on a running Creator 5 made with adb, where the reason is known: OCFS's
+/// first boot ran at this start (a new printer, or a package written over an installed one). It
+/// runs before the early hook (the root file system's S10firstboot, then S11earlyhook) and puts
+/// OpenCreator's driver.sh in place, as OpenCreator's own installer and updates do, so the hook
+/// that runs at this start has no adb line. Nothing on the printer is changed while it runs:
+/// `keep_adb` puts the line back before the next start.
+pub fn adb_hook_replaced(m: &crate::machine::Machine) -> Option<String> {
+    if !is_ours(m) || m.meta["settings"]["adb"] != true || !m.running() {
+        return None;
+    }
+    let console = std::fs::read(m.run_dir().join("console.log")).ok()?;
+    ocfs_first_boot_ran(&String::from_utf8_lossy(&console)).then(|| {
+        "OpenCreator from Scratch's first boot ran at this start and put OpenCreator's own early hook \
+         (/usr/prog/module/driver.sh) in place before it ran, as OpenCreator's installer and updates do, so the \
+         line that starts adb wasn't in it. scribbler puts the line back before the next start: switch the \
+         printer off and on again for adb"
+            .to_string()
+    })
+}
+
+/// The console of a start says OCFS's first boot set usershare up.
+fn ocfs_first_boot_ran(console: &str) -> bool {
+    console.lines().any(|l| l.starts_with(OCFS_SETS_UP_USERSHARE) && l.contains(": setting up usershare"))
+}
+
 /// nocry-adbd onto usershare of a printer's new eMMC (a copy: the dumps or image it was made
 /// from are not touched), started from FlashForge's early hook.
 pub fn add_adb(image: &Path, adbd: &Path, say: &dyn Fn(&str)) -> Result<()> {
@@ -819,7 +848,7 @@ pub fn before_start(m: &crate::machine::Machine) {
     // of it wrote its own driver.sh. That line is what starts nocry-adbd - the printer's adb setting.
     if m.meta["settings"]["adb"] == true {
         match keep_adb(&image) {
-            Ok(true) => println!("adb: the line that starts it was gone from the early hook (/usr/prog/module/driver.sh, rewritten by OpenCreator's installer or an update): put back"),
+            Ok(true) => println!("adb: the line that starts it was gone from the early hook (/usr/prog/module/driver.sh, rewritten by OpenCreator's installer, an update of it, or OpenCreator from Scratch's first boot): put back"),
             // a printer made from an OCFS package (`ocfs`): its usershare had no file system when it was made; the daemon
             // goes on once the first start has formatted it
             Ok(false) if m.meta["ocfs"].is_object() && adb_missing(&image) => match crate::developer::daemon("mips") {
@@ -982,6 +1011,19 @@ mod tests {
         assert_eq!(with_adb_line(""), format!("#!/bin/sh\n{ADB_HOOK_LINE}\n"));
         assert_eq!(with_adb_line("insmod x.ko\n"), format!("{ADB_HOOK_LINE}\ninsmod x.ko\n"));
         assert!(with_adb_line(oc).contains(ADB_HOOK_LINE));
+    }
+
+    #[test]
+    fn ocfs_first_boot_is_seen_on_the_console() {
+        // a package written over an installed printer (docs/console-lines.md of OCFS)
+        let update =
+            "[    9.1] usb 1-1: new device\nocfs first boot: OCFS 0.1.1: setting up usershare (was: OCFS 0.1.0)\nocfs first boot: done\n";
+        assert!(ocfs_first_boot_ran(update));
+        // an ordinary start: the system's other lines, Klipper's
+        let ordinary = "ocfs: starting /usr/prog/app_startup.sh\nocfs chips: Klipper connected to the four chips (its state: ready); all report d949eb53\n";
+        assert!(!ocfs_first_boot_ran(ordinary));
+        // the line further along a console line is not the system's
+        assert!(!ocfs_first_boot_ran("echo ocfs first boot: OCFS 1: setting up usershare\n"));
     }
 
     #[test]

@@ -346,7 +346,11 @@ impl Connection {
             if path == "serial" {
                 bail!("this printer has no adb on a serial line (adb_path=serial; printers made since 2026-12 with adb=ADBD have it, on boards with a spare UART)");
             }
-            return Connection::over_network(m);
+            // (a Creator 5 whose system replaced its early hook at this start: said why adb is not there)
+            return Connection::over_network(m).map_err(|e| match crate::flashforge::adb_hook_replaced(m) {
+                Some(why) => e.context(why),
+                None => e,
+            });
         };
         let bulk = network.filter(|_| path == "auto" && network_possible(m));
         match Connection::connect_as(line, VIA_SERIAL, bulk, Duration::from_secs(6)) {
