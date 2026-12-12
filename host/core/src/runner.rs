@@ -1655,6 +1655,7 @@ fn start(
     args.extend(crate::attach::start_args(m, &m.board()?, run, ends, &|l| eprintln!("{l}")));
     crate::webcam::serve(m, ends); // the cameras' socket (webcam.rs): pictures only while one is read
     crate::first_start::after_start(m); // skip_setup on a KE: its own Auto Z offset once, when Klipper is ready
+    crate::height::watch(m); // the height check: each print's plastic laid at the height its G-code asked for (height.rs)
     args.extend(crate::webcam::start_args(m, ends, &|l| eprintln!("{l}")));
     // OpenAMS's Cortex Bridge (`attach ID cortex-bridge`): in the first USB socket the chips leave free
     args.extend(crate::openams::start_args(m, run, chips.iter().filter(|c| c.usb).count(), &|l| eprintln!("{l}")));

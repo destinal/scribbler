@@ -1219,6 +1219,53 @@ each and nothing is written: the same tower printed with it off left the extrude
 empty, and took as long (200.8 s printing both times). The model of the whole tower (330,139
 records) is built in 0.2 s.
 
+## Printing at the wrong height: the height check
+
+A print can come out "perfect" by every other measure - the steps, the temperatures, "Print
+complete" - and still be laid in the air: a wrong Z offset, Klipper's idea of Z out of step with
+the motors, a power-loss resume that declared the wrong height. So while a print lays plastic,
+scribbler compares how high the nozzle **truly** is over the bed under it (the board's own
+physics: the bed's shape and the Z motors' tilt in it, not the 3D view's drawing) with the height
+the G-code asked for there. The G-code's height comes from the file being printed, at the place
+Klipper's `virtual_sdcard` has read to (through Moonraker, or Klipper's own socket over adb): the
+height of the last move there that extrudes, so a Z-hop or a travel doesn't count.
+
+- **Tolerance:** 0.5 mm, enough for a bed mesh, the probe's Z offset and some babystepping.
+  `scribbler set ID height_check_mm=0.3` changes it; `height_check_mm=off` switches the check off.
+- **Only a sustained difference counts:** 2 mm of filament laid beyond the tolerance in a row,
+  either way - above the bed, or at or under its surface.
+- **What it says:** `scribbler status` has `plastic_laid` for the current or last print - its file,
+  the layer count, the first layer's true height over the bed (median, lowest, highest), the worst
+  difference from the G-code's height so far, the verdict (`ok`, `floating`, `digging`) and, for a
+  print it flags, a warning such as "Printing in the air: layer 2 was laid 25.60 mm above the bed
+  where the G-code asked for 0.60 mm". The printer window shows it in the Machine pane's
+  **Height** row, in red when it flags, and says the warning on its status line.
+- **run-test fails** a print it flags: state `wrong-height`, the warning among the errors, the
+  summary as `plastic_laid` in the result.
+
+It is a diagnostic, so it's on by default. Proven on a stock Ender-3 V3 KE (chips simulated, fast
+heating, Auto Z offset run by `skip_setup`), each row a print with `run-test`:
+
+| Print | What was done | Expected | Check | run-test |
+|---|---|---|---|---|
+| ok-square | 4 layers of a 20 mm square | pass | ok; first layer 0.40 mm over the bed (G-code 0.30: the Z offset the printer measured) | complete |
+| ok-zhop | the same, a 0.6 mm Z-hop before every wall | pass | ok | complete |
+| ok-babystep | `SET_GCODE_OFFSET Z=0.2` at layer 2, `Z=-0.2` at layer 3 | pass | ok | complete |
+| ok-bridge | two pillars, a 20 mm bridge over the gap, two layers on top | pass | ok | complete |
+| ok-mesh | a warped bed (`bed_corner_fl=1.5 bed_bow=0.4`), a bed mesh made on it, a 40 mm square over the warp | pass | ok; first layer 0.47 mm over the bed | complete |
+| bad-offset-up | `SET_GCODE_OFFSET Z=25` before the print | catch | floating: "layer 2 was laid 25.40 mm above the bed where the G-code asked for 0.60 mm" | wrong-height |
+| bad-desync | `SET_KINEMATIC_POSITION Z=-24.7` at layer 2 (Klipper believes Z 25 mm lower than it is) | catch | floating: "layer 3 was laid 25.70 mm above the bed where the G-code asked for 0.90 mm" | wrong-height |
+| bad-mesh | the same mesh, the bed made flat again (`bed=flat`): where the mesh lifts the nozzle, the print floats | catch | floating: "layer 1 was laid 0.86 mm above the bed where the G-code asked for 0.30 mm" | wrong-height |
+| bad-resume | a resume that homes X and Y only and declares Z 1.2 (`SET_KINEMATIC_POSITION`) with the nozzle 19 mm higher | catch | floating: "layer 1 was laid 20.00 mm above the bed where the G-code asked for 1.20 mm" | wrong-height |
+| bad-offset-down | `SET_GCODE_OFFSET Z=-0.5` before the print | catch | digging: "on layer 1 the nozzle was 0.10 mm into the bed where the G-code asked for 0.30 mm above it" | wrong-height |
+
+The bed's shape is limited to 1.5 mm a corner, so the wrong mesh is 1.5 mm off at its corner, not
+more; the square over it floats 0.86 mm at most. Not run: vase mode.
+
+`python3 tools/height-check/matrix.py PRINTER FOLDER` runs the table again on a printer of yours
+(make it a throwaway one: the rows change its bed's shape and its G-code offset, and make a bed
+mesh); tools/height-check/make-gcode.py writes the test prints.
+
 ## Tweaks and presets
 
 Settings that speed a printer up or change how it is emulated, saved with the printer (its

@@ -563,6 +563,11 @@ public:
         probe = new QLabel;
         form->addRow(tr("Head"), head);
         form->addRow(tr("Filament laid"), fed);
+        // the height check (host/core height.rs): the plastic laid at the height its G-code asked for, the current or last print
+        laidHeight = new shell::OneLine;
+        laidHeight->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        laidHeight->setFixed(true);     // (its tip: the whole summary)
+        form->addRow(tr("Height"), laidHeight);
         form->addRow(plasticView->wallsName, plasticView->walls);
         form->addRow(tr("Probe"), probe);
         probeRow = form;
@@ -2443,6 +2448,24 @@ private:
         }
         if (logView)
             logView->setStatus(s);
+        if (laidHeight) {
+            // (the check's verdict in a line; a print laid at the wrong height in red, and said on the status line once)
+            const QJsonObject laid = s["plastic_laid"].toObject();
+            const QString warning = laid["warning"].toString(), line = laid["line"].toString();
+            const QJsonObject worst = laid["worst"].toObject();
+            const QString verdict = laid["verdict"].toString();
+            laidHeight->setText(laid.isEmpty()                   ? QStringLiteral("-")
+                                : verdict == QLatin1String("floating") ? tr("Too high on layer %1: %2 mm (G-code %3 mm)").arg(worst["layer"].toInt()).arg(worst["true_height"].toDouble(), 0, 'f', 2).arg(worst["gcode_z"].toDouble(), 0, 'f', 2)
+                                : verdict == QLatin1String("digging")  ? tr("Too low on layer %1: %2 mm (G-code %3 mm)").arg(worst["layer"].toInt()).arg(worst["true_height"].toDouble(), 0, 'f', 2).arg(worst["gcode_z"].toDouble(), 0, 'f', 2)
+                                : verdict == QLatin1String("ok")       ? tr("OK, %1 layers; first at %2 mm").arg(laid["layers"].toInt()).arg(laid["first_layer"].toObject()["median"].toDouble(), 0, 'f', 2)
+                                                                       : verdict);
+            laidHeight->setToolTip(line);
+            laidHeight->setColor(warning.isEmpty() ? palette().color(QPalette::WindowText) : shell::look().badText);
+            if (!warning.isEmpty() && warning != heightSaid) {
+                heightSaid = warning;
+                statusBar()->showMessage(warning, 60000);
+            }
+        }
         for (auto *t : terminals)
             t->setRunning(running);
         // heard while it runs and its window is there (shown or minimized; not after "close, keep it running")
@@ -2941,6 +2964,8 @@ private:
     double runStarted = 0;              // the run the graphs are of
     int plugged = -1;                   // USB sticks in its socket at the last look
     KlipperLog *klipperLog = nullptr;
+    shell::OneLine *laidHeight = nullptr;   // the height check's verdict (status "plastic_laid")
+    QString heightSaid;                 // ... its warning, once said on the status line
     LogView *logView = nullptr;         // the Logs page
     TweaksPage *tweaksPage = nullptr;
     U1Hands *u1Hands = nullptr;         // a printer with docks: its heads, plate and mains by hand

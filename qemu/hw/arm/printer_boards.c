@@ -12372,6 +12372,16 @@ static void motion_report(void *opaque)
 
         heater_advance(s, &s->hotend);
         heater_advance(s, &s->bed);
+        if (moved) {
+            /*
+             * How high the nozzle truly is over the bed under it, mm (the bed's shape, the Z motors' tilt: nozzle_height()),
+             * before the axes' line of the same moment: "h <ms> <mm>" - what the height check compares with the height the
+             * G-code asked for (host/core height.rs).  A reader of the axes' lines alone passes over it.
+             */
+            g_autofree char *h = g_strdup_printf("h %" PRId64 " %.3f\n", now / SCALE_MS, nozzle_height(s));
+
+            qemu_chr_fe_write(&s->motion, (const uint8_t *)h, strlen(h));
+        }
         line = g_strdup_printf("%" PRId64 " %.3f %.3f %.3f %.3f %.1f %.1f\n", now / SCALE_MS,
                                coordinate(s, AXIS_X), coordinate(s, AXIS_Y), coordinate(s, AXIS_Z),
                                coordinate(s, AXIS_E), s->hotend.temp, s->bed.temp);

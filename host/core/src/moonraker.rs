@@ -6,6 +6,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -79,6 +80,18 @@ impl Moonraker {
     /// "uid" of one there, that one changed).
     pub fn put_webcam(&self, item: Value) -> Result<Value> {
         self.post("/server/webcams/item", Some(item), Duration::from_secs(10))
+    }
+
+    /// A G-code file of the printer's, by its name under gcodes/.
+    pub fn download(&self, name: &str) -> Result<Vec<u8>> {
+        let path: String = name.split('/').map(query).collect::<Vec<_>>().join("/");
+        let r = client(Duration::from_secs(3), Duration::from_secs(120))
+            .get(&format!("{}/server/files/gcodes/{path}", self.base))
+            .call()
+            .map_err(refusal)?;
+        let mut out = Vec::new();
+        r.into_reader().take(512 << 20).read_to_end(&mut out)?;
+        Ok(out)
     }
 
     /// A camera out of Moonraker's database, by its uid.

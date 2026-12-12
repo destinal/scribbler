@@ -1544,6 +1544,12 @@ impl Machine {
             s["screen_note"] = json!(n);
         }
         // what really answers on its network while it runs (`services`), and its ports added since GUEST_PORTS
+        // the plastic laid at the height its G-code asked for, the current or last print (height.rs): its summary, and in words
+        let laid = crate::height::summary(self);
+        if laid.is_object() {
+            s["plastic_laid"] = laid.clone();
+            s["plastic_laid"]["line"] = json!(crate::height::line(&laid));
+        }
         // (only those it uses now: not the WebRTC page's of a browser live view switched off since)
         s["net_more"] = if self.meta["net_more"].is_object() {
             Value::Object(self.net_more().into_iter().map(|(g, p)| (g.to_string(), json!(p))).collect())
@@ -2236,6 +2242,15 @@ impl Machine {
                     }
                 } else {
                     self.meta["settings"][k] = json!(list);
+                }
+            } else if k == crate::height::KEY {
+                // the height check's tolerance (mm) or off (`height`): at once
+                match crate::height::check_setting(v).map_err(|e| anyhow!(e))? {
+                    Some(t) if (t - crate::height::TOLERANCE_MM).abs() < 1e-9 => {
+                        self.meta["settings"].as_object_mut().map(|o| o.remove(k));
+                    }
+                    Some(t) => self.meta["settings"][k] = json!(t),
+                    None => self.meta["settings"][k] = json!("off"),
                 }
             } else if k == crate::liveview::KEY {
                 // LESS FAITHFUL, opt-in: the T113 boards' WebRTC page shown in a browser here, its calls' addresses changed

@@ -1286,6 +1286,36 @@ pub fn run_test(id: &str, t: &Test, messages: Option<Messages>, say: &mut dyn Fn
                 }
                 Ok(())
             }
+            // no network, Klipper reached through the adb link (a stock KE whose Wi-Fi was never joined): the file put
+            // into Klipper's gcodes folder over adb and started with SDCARD_PRINT_FILE, as a user at a shell would
+            None if before.via == "adb" => {
+                let c = crate::adb::Connection::to(&m).map_err(|e| anyhow!("the printer's adb link: {e:#}"))?;
+                let dir = crate::adbfiles::sh(&c, "for d in /usr/data/printer_data/gcodes /mnt/UDISK/printer_data/gcodes /home/*/printer_data/gcodes; do [ -d \"$d\" ] && echo \"$d\" && break; done")?;
+                let dir = dir.trim();
+                if dir.is_empty() {
+                    bail!("the printer has no printer_data/gcodes folder for the file");
+                }
+                let ctl = crate::adbfiles::Control::new();
+                crate::adbfiles::push(&c, std::slice::from_ref(&upload), dir, &|_| crate::adbfiles::Answer::Overwrite, &ctl)?;
+                let stored = upload.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.clone());
+                m.gcode(&format!("SDCARD_PRINT_FILE FILENAME=\"{stored}\""))?;
+                let mut watch = StartWatch::new(now(), false);
+                watch.grace = grace.as_secs_f64();
+                while began.elapsed() < timeout {
+                    let s = look(&m);
+                    let (begun, active, failed) = klipper(&s);
+                    match watch.step(
+                        now(),
+                        StartLook { begun, acknowledged: false, active, failed },
+                        START_WAIT.as_secs_f64() * slow_now(&m),
+                    ) {
+                        StartStep::Begun | StartStep::Failed => break,
+                        StartStep::Wait => std::thread::sleep(Duration::from_secs(2)),
+                        StartStep::Again => bail!("Klipper did not begin the print after SDCARD_PRINT_FILE"),
+                    }
+                }
+                Ok(())
+            }
             None => {
                 let sent = m.lan("send", &upload.to_string_lossy())?;
                 // Creality's service hands the print to the screen app, which does not start it
@@ -1390,7 +1420,20 @@ pub fn run_test(id: &str, t: &Test, messages: Option<Messages>, say: &mut dyn Fn
         }
     };
     let (verdict, decided) = faults.result();
-    let state = decided.map(str::to_string).unwrap_or(state);
+    let mut state = decided.map(str::to_string).unwrap_or(state);
+    // the height check (height.rs): this print's plastic laid where its G-code asked for it - else the test fails
+    if let Ok(m) = Machine::open(id) {
+        let laid = crate::height::summary(&m);
+        if laid["file"].as_str().is_some_and(|f| f == name) {
+            if let Some(w) = laid["warning"].as_str() {
+                errors.push(w.to_string());
+                if state == "complete" {
+                    state = "wrong-height".into();
+                }
+            }
+            result["plastic_laid"] = laid;
+        }
+    }
     if !t.faults.faults.is_empty() {
         result["fault"] = verdict;
         if let Ok(m) = Machine::open(id) {

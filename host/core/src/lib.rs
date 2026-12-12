@@ -53,6 +53,7 @@ pub mod flashnote;
 pub mod fsx;
 pub mod generic;
 pub mod hardware_mods;
+pub mod height;
 pub mod hw;
 pub mod ingenic;
 pub mod jsonfmt;
