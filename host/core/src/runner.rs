@@ -534,6 +534,13 @@ pub fn run(m: &Machine) -> Result<()> {
             Err(e) => Err(e),
         };
         match r {
+            // a Raspberry Pi that rebooted itself: started again, its firmware's part done again from the card (as often as it
+            // reboots: `rpiboot::REBOOTED`)
+            Ok(true) if std::fs::remove_file(run.join(crate::rpiboot::REBOOTED)).is_ok() => {
+                if let Err(e) = Machine::open(&m.id).and_then(|now| now.pi_boot_files()) {
+                    break Err(e.context("the Raspberry Pi rebooted, and its card's boot files could not be read again"));
+                }
+            }
             // (a printer that keeps restarting into its other slot is stopped after a few times)
             Ok(true) if again < 4 => again += 1,
             Ok(_) => break Ok(()),
@@ -1150,6 +1157,11 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
             &comma(s.image),
             &format!("if=sd,cache=writeback,discard=unmap{}", crate::diskimage::drive_options(s.settings)),
         ));
+    }
+    if board.image_kind() == crate::rpiboot::KIND {
+        // a reboot ends the emulator, to be started again from the card (`rpiboot::REBOOTED`)
+        add("-action");
+        add("reboot=shutdown");
     }
     add("-display");
     add("none");
@@ -1769,6 +1781,12 @@ fn start(
     loop {
         if let Some(st) = children[at].try_wait()? {
             let err = std::fs::read_to_string(run.join("pad.err")).unwrap_or_default();
+            // (a Raspberry Pi's reboot ends its emulator, which says so: `rpiboot::REBOOTED`)
+            if st.success() && !STOP.load(Ordering::SeqCst) && run.join(crate::rpiboot::REBOOTED).is_file() {
+                println!("the Raspberry Pi restarts itself: its card's config.txt and cmdline.txt are read again, as its firmware does");
+                return Ok(true);
+            }
+            let _ = std::fs::remove_file(run.join(crate::rpiboot::REBOOTED));
             if !st.success() && !STOP.load(Ordering::SeqCst) {
                 return Err(anyhow!("the board's emulator ended ({st}): {}", err.lines().last().unwrap_or("")));
             }

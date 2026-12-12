@@ -782,6 +782,15 @@ impl Machine {
         Ok(Some(dir.join("printer.cfg")))
     }
 
+    /// A Raspberry Pi's card: the VideoCore firmware's part read from it - kernel, RAM disk, device tree, overlays and
+    /// its plan (`rpiboot::boot_files`), at each start and when the Pi rebooted itself (`rpiboot::REBOOTED`).
+    pub fn pi_boot_files(&self) -> Result<()> {
+        if let Some(b) = self.board().ok().filter(|b| b.image_kind() == crate::rpiboot::KIND) {
+            crate::rpiboot::boot_files(&self.image(), &self.dir, &self.id, crate::rpiboot::pi_of(b.machine()))?;
+        }
+        Ok(())
+    }
+
     /// Before a start: the configuration as the printer has it (read, never written), with the
     /// lines of fitted parts added on this computer only; the description made from it. Returns something the user should know, if anything.
     ///
@@ -1211,9 +1220,7 @@ impl Machine {
             crate::extlinux::boot_files(&self.image(), &self.dir, &b.kernel_absent())?;
         }
         // a Raspberry Pi's card: the VideoCore firmware's part - kernel, RAM disk, device tree, overlays and its plan (`rpiboot`)
-        if let Some(b) = self.board().ok().filter(|b| b.image_kind() == crate::rpiboot::KIND) {
-            crate::rpiboot::boot_files(&self.image(), &self.dir, &self.id, crate::rpiboot::pi_of(b.machine()))?;
-        }
+        self.pi_boot_files()?;
         // a printer made by an earlier version, with no hardware file of its own yet (it followed its printer.cfg): it
         // is given one here first, by itself (hw::netlist::adopt::at_start; said in the note) - compared with the
         // machine its printer.cfg describes, read this once. Its printer.json is then made from the file, as

@@ -9,6 +9,7 @@ What changed in each release of scribbler, newest first.
 - **DietPi on the Raspberry Pi Zero 2 W:** DietPi's image starts: `network=wifi` writes DietPi's own Wi-Fi settings (dietpi-wifi.txt, dietpi.txt), the serial console follows the header's pins to the mini UART where Bluetooth keeps the other UART, and printer.cfg goes to /home/dietpi. DietPi's software list has no Klipper, so you put it on yourself, as on a real DietPi.
 - **Fix: config.txt's gpu_mem_512 and gpu_mem_256** were ignored, so a Zero 2 W with DietPi gave its GPU 64 MB instead of 16.
 - **Fix: a Pi whose system uses the firmware's framebuffer** (DietPi) crashed the emulator when it rebooted itself while the printer's window was open.
+- **Fix: a Raspberry Pi that reboots itself now reads its card again,** as its firmware does. Raspberry Pi OS's first start (MainsailOS's) changes the disk's ID and cmdline.txt before rebooting, and the second start then couldn't find its system, so a new Pi 3B or Zero 2 W card seemed to hang until it was switched off and on. A kernel that an update installed is started at the reboot too, as on the real Pi.
 
 ## 0.1.31 - 2026-12-12
 

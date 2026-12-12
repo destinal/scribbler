@@ -65,6 +65,7 @@
 #include "hw/sd/sdhci.h"
 #include "hw/core/irq.h"
 #include "system/reset.h"
+#include "system/runstate.h"
 #include "target/arm/cpu-qom.h"
 #include "net/net.h"
 #include "qom/object.h"
@@ -123,6 +124,8 @@ struct Pi3bState {
     /* the AXI bridges in front of V3D, ISP and H.264 (the ASB) */
     MemoryRegion asb;
     uint32_t asb_ctrl[8];
+    /* told of the emulator's end: a reboot of the system's own (with -action reboot=shutdown) */
+    Notifier ended;
 };
 
 /* ---- a device on SPI0 with its select on a GPIO: the accelerometer (host_accel.c.inc) ---- */
@@ -442,6 +445,25 @@ static void pi3b_reset(MachineState *machine, ResetType type)
 }
 
 /*
+ * The board's firmware reads the card's config.txt and cmdline.txt again at every start, a reboot of the system's
+ * own too; Raspberry Pi OS's first start changes the disk's ID and cmdline.txt before its reboot.  This machine is
+ * given the firmware's part once, by the program that starts it (host/core/src/rpiboot.rs).  So, run with
+ * "-action reboot=shutdown", a reboot (the system's, its watchdog's, a reset asked for) ends the emulator after it
+ * leaves PI3B_REBOOTED in the folder it runs in: the program then does the firmware's part again from the card and
+ * starts the board anew.
+ */
+#define PI3B_REBOOTED "rebooted"
+
+static void pi3b_ended(Notifier *n, void *data)
+{
+    ShutdownCause cause = *(ShutdownCause *)data;
+
+    if (cause == SHUTDOWN_CAUSE_GUEST_RESET || cause == SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET) {
+        g_file_set_contents(PI3B_REBOOTED, "reboot\n", -1, NULL);
+    }
+}
+
+/*
  * The ASB (0x7e00a000): the AXI bridges in front of the V3D, ISP and H.264 blocks, which Linux's power-domain
  * driver (bcm2835-power) stops before it powers a block down and lets go after.  QEMU's raspi has nothing
  * there, and the driver's first read of it was a bus error that killed the kernel's deferred probing (on
@@ -551,6 +573,8 @@ static void pi3b_init(MachineState *machine)
     BCM283XState *soc = &s->soc;
     BCMSocPeripheralBaseState *ps;
 
+    s->ended.notify = pi3b_ended;
+    qemu_register_shutdown_notifier(&s->ended);
     pi3b_read_plan(s);
     if (!s->base) {
         if (!machine->dtb) {
