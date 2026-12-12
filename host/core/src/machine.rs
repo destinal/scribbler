@@ -1895,6 +1895,8 @@ impl Machine {
                 let was = self.meta["settings"][k] == "on";
                 if on || was {
                     let written = crate::first_start::apply(self, on)?;
+                    // (a KE's Auto Z offset runs once for each time it is switched on: `first_start::after_start`)
+                    self.meta.as_object_mut().unwrap().remove(crate::first_start::KE_Z_DONE);
                     if on {
                         self.meta["first_start"] = json!({"skipped": now(), "written": written});
                     } else {

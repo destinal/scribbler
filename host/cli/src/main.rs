@@ -107,10 +107,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      skip_setup=on (a tweak, less faithful than the printer; off unless chosen): the
                                      printer starts at its home screen, ready - what its first-start pages and device
                                      calibration would leave in its storage is written there in advance (with the results
-                                     that calibration measures on the simulated printer). The Snapmaker U1, K1C and K1 SE so far. Shown in the
+                                     that calibration measures on the simulated printer). The Snapmaker U1, K1C, K1 SE and Ender-3 V3 KE so far. Shown in the
                                      printer's window and among run-test's speed-ups; set ID skip_setup=off removes it.
                                      It changes files on the printer's disk: the U1's gui_config.json and three result
-                                     files under /oem/printer_data/config; the K1C's and K1 SE's system_config.json.
+                                     files under /oem/printer_data/config; the K1C's, K1 SE's and KE's system_config.json
+                                     (the KE: its own Auto Z offset then runs once at the next start, a minute or two).
                                      screen=simulated|emulated|off (the QIDI Plus 4: how its touch screen runs; not
                                      given: simulated - see set)
                                      screen_version=N|off (the QIDI Plus 4: the version number its touch screen is told;

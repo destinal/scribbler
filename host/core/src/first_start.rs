@@ -35,6 +35,18 @@
 //! (its self-check's AI camera item never ends; its shaper and mesh would be kept), not the
 //! CFS-C line (its first start empties userdata).
 //!
+//! Creality's Ender-3 V3 KE (firmware 1.1; recipe ke-stock): the same file and the same three
+//! values, which its master-server keeps as the K1's does (the golden printer's log: language 0 ->
+//! 1, agree_privacy 0 -> 1, self_test_sw 1 -> 0; a new KE's language is 0, not the K1's 1), on a
+//! userdata the firmware formats at its first start as the K1's does. Its self-check also keeps the
+//! automatic Z offset and the 5 x 5 mesh, in printer.cfg's SAVE_CONFIG block, which scribbler never
+//! writes. Without the Z offset (the stock [bltouch] z_offset is 0) the first layer would be laid
+//! about 1.8 mm above the bed, so the printer's own Auto Z offset is run once at the first start
+//! after this was switched on (`after_start`): the KE's Z_OFFSET_TEST macro (home, the nozzle's
+//! strain gauge finds the bed, CXSAVE_CONFIG), sent as a user's command would be; the printer's
+//! own software measures it and saves it with its own SAVE_CONFIG. (The owner's decision of
+//! 2026-12-12.) The mesh is not made: the KE's slicer profile probes one before every print.
+//!
 //! The U1's region (Global, "int") the guide sends to Snapmaker's cloud service is not written: it
 //! lives beside the LAN access code in printer_data/mqtt/client.json, which unisrv keeps; it
 //! matters only for Snapmaker's cloud. The Wi-Fi network is joined as for every U1 (`snapmaker::join_wifi`).
@@ -54,6 +66,8 @@ enum Kind {
     SnapmakerU1,
     /// the K1C and K1 SE on Creality's 1.3 line
     K1,
+    /// the Ender-3 V3 KE (the Nebula Pad's first line, 1.1)
+    Ke,
 }
 
 fn kind(model: &Value) -> Option<Kind> {
@@ -62,6 +76,7 @@ fn kind(model: &Value) -> Option<Kind> {
         "snapmaker-u1" => Some(Kind::SnapmakerU1),
         // (the CFS-C line is a model of its own with "line_of": its id is checked, not the line's)
         "k1c" | "k1-se" if model["development"].is_null() => Some(Kind::K1),
+        "ender3-v3-ke" if model["development"].is_null() => Some(Kind::Ke),
         _ => None,
     }
 }
@@ -80,6 +95,10 @@ pub fn offer(model: &Value) -> Value {
         }
         Some(Kind::K1) => {
             json!({"can": true, "skips": "the first-start pages (language, shipping screws, welcome, privacy policy, network, time zone, Creality Cloud) and the self-check (nozzle and bed heating, fans, input shaping)",
+                                 "writes": "/usr/data/creality/userdata/config/system_config.json (a new printer's /usr/data is blank: a file system is made on it first, as the firmware would)"})
+        }
+        Some(Kind::Ke) => {
+            json!({"can": true, "skips": "the first-start pages (language, privacy policy, network, time zone, Creality Cloud) and the self-check (nozzle and bed heating, nozzle cleaning, auto leveling); its Auto Z offset is run once at the first start instead (a minute or two), by the printer's own software",
                                  "writes": "/usr/data/creality/userdata/config/system_config.json (a new printer's /usr/data is blank: a file system is made on it first, as the firmware would)"})
         }
         None => json!({"can": false, "why": "Not worked out for this printer yet."}),
@@ -253,6 +272,8 @@ const K1_CONFIG: &str = "/creality/userdata/config/system_config.json";
 /// k1-se-stock), and as the first start makes it.
 const K1_DONE: [(&str, i64); 3] = [("language", 1), ("agree_privacy", 1), ("self_test_sw", 0)];
 const K1_NEW: [(&str, i64); 3] = [("language", 1), ("agree_privacy", 0), ("self_test_sw", 1)];
+/// ... and the KE's first start (the golden printer ke-stock's master-server log); done, as the K1's
+const KE_NEW: [(&str, i64); 3] = [("language", 0), ("agree_privacy", 0), ("self_test_sw", 1)];
 
 /// The file with `values` in user_info: the printer's own where it has one (it was started),
 /// else user_info alone, which master-server completes.
@@ -277,7 +298,7 @@ fn has_fs(image: &Path, offset: u64) -> Result<bool> {
     Ok(sb == [0x53, 0xef])
 }
 
-fn k1_write(image: &Path, scratch: &Path, on: bool, fs_ok: &dyn Fn(&disk::Fs) -> Result<()>) -> Result<Vec<String>> {
+fn k1_write(image: &Path, scratch: &Path, on: bool, ke: bool, fs_ok: &dyn Fn(&disk::Fs) -> Result<()>) -> Result<Vec<String>> {
     let (offset, bytes) = disk::partition_range(image, K1_PART).ok_or_else(|| anyhow!("the image has no {K1_PART} partition"))?;
     let mut lines = Vec::new();
     if !has_fs(image, offset)? {
@@ -295,7 +316,14 @@ fn k1_write(image: &Path, scratch: &Path, on: bool, fs_ok: &dyn Fn(&disk::Fs) ->
     if !on && old.is_empty() {
         return Ok(vec!["nothing to remove".into()]);
     }
-    let data = serde_json::to_vec_pretty(&k1_config(&old, if on { &K1_DONE } else { &K1_NEW }))?;
+    let values = if on {
+        &K1_DONE
+    } else if ke {
+        &KE_NEW
+    } else {
+        &K1_NEW
+    };
+    let data = serde_json::to_vec_pretty(&k1_config(&old, values))?;
     fs.mkdirs(K1_CONFIG_DIR)?;
     let tmp = scratch.join("first-start.tmp");
     std::fs::write(&tmp, &data)?;
@@ -305,12 +333,52 @@ fn k1_write(image: &Path, scratch: &Path, on: bool, fs_ok: &dyn Fn(&disk::Fs) ->
     if fs.read(K1_CONFIG) != data {
         bail!("could not write {K1_CONFIG} into the printer's storage");
     }
-    lines.push(if on {
+    lines.push(if on && ke {
+        "the first-start pages and the self-check done: English, privacy policy agreed, self-check passed (system_config.json user_info); the printer's own Auto Z offset runs once at its next start (a minute or two) and saves the Z offset itself".to_string()
+    } else if on {
         "the first-start pages and the self-check done: English, privacy policy agreed, self-check passed (system_config.json user_info; no calibration result is kept by this printer's self-check)".to_string()
     } else {
         "the first start's values back in system_config.json (self-check to do, privacy policy not agreed): the next start shows the first-start pages".to_string()
     });
     Ok(lines)
+}
+
+// ---- the KE's Auto Z offset, once
+
+/// machine.json's mark: the KE's Auto Z offset was run for skip_setup (`after_start`).
+pub const KE_Z_DONE: &str = "skip_setup_z_offset";
+
+/// While the printer runs (a thread of its run): on a KE whose first start skip_setup marked as
+/// done, its own Auto Z offset once, as a user would start it, when Klipper is first ready. A
+/// printer that cannot be given a command (no network joined, no adb) is told what to do instead.
+pub fn after_start(m: &Machine) {
+    if kind(&m.model()) != Some(Kind::Ke) || m.meta["settings"][KEY] != "on" || m.meta[KE_Z_DONE] == true {
+        return;
+    }
+    let id = m.id.clone();
+    std::thread::spawn(move || {
+        use crate::tools::{wait, Outcome, Waiting, Want};
+        let w = Waiting { timeout: std::time::Duration::from_secs(1800), ..Default::default() };
+        if !matches!(wait(&id, Want::Ready, w, &mut |_| {}), Ok(Outcome::Reached(_))) {
+            return; // (not ready this run: the next start tries again)
+        }
+        let Ok(m) = Machine::open(&id) else { return };
+        println!("skip_setup: the KE's Auto Z offset, once (Z_OFFSET_TEST: home, the nozzle finds the bed, the printer saves it) - a minute or two");
+        match m.gcode("Z_OFFSET_TEST") {
+            Ok(_) => {
+                let mut m = m;
+                m.meta[KE_Z_DONE] = json!(true);
+                if let Err(e) = m.save() {
+                    eprintln!("skip_setup: the Auto Z offset ran, but could not be noted ({e:#}): it runs again at the next start");
+                } else {
+                    println!("skip_setup: Auto Z offset done; the printer saved it in its printer.cfg itself");
+                }
+            }
+            Err(e) => eprintln!(
+                "skip_setup: the KE's Auto Z offset could not be started ({e:#}); run it from the printer's screen before printing, or the first layer is laid about 1.8 mm too high"
+            ),
+        }
+    });
 }
 
 // ---- for the printer
@@ -334,7 +402,8 @@ pub fn apply(m: &Machine, on: bool) -> Result<Vec<String>> {
             u1_write(&m.image(), &m.dir, &desc, &ok)
         }
         (Kind::SnapmakerU1, false) => u1_remove(&m.image(), &ok),
-        (Kind::K1, on) => k1_write(&m.image(), &m.dir, on, &ok),
+        (Kind::K1, on) => k1_write(&m.image(), &m.dir, on, false, &ok),
+        (Kind::Ke, on) => k1_write(&m.image(), &m.dir, on, true, &ok),
     }
 }
 
@@ -405,7 +474,9 @@ mod tests {
             supported(&json!({"id": "k1c"}))
                 && !supported(&json!({"id": "k1c-cfsc", "line_of": "k1c", "development": "initramfs"}))
                 && !supported(&json!({"id": "k1-max"}))
+                && supported(&json!({"id": "ender3-v3-ke"}))
         );
+        assert!(offer(&json!({"id": "ender3-v3-ke"}))["writes"].as_str().unwrap().contains("system_config.json"));
         assert!(check(&json!("on")).unwrap() && !check(&json!("off")).unwrap() && check(&json!("maybe")).is_err());
         // what is offered says which files it writes on the printer's disk, by the paths used here
         let (u1, k1) = (offer(&json!({"id": "snapmaker-u1"})), offer(&json!({"id": "k1c"})));

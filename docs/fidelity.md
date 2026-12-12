@@ -155,7 +155,7 @@ its label, names the files in its description, and is listed under "Tweaks on" w
 
 | Setting | Printer | Files on the printer's disk |
 |---|---|---|
-| `skip_setup` | Snapmaker U1; K1C, K1 SE | U1: `/oem/printer_data/config/gui_config.json` and `snapmaker/{extruder_base_position,bed_mesh_default,input_shaper}.json`; K1C, K1 SE: `/usr/data/creality/userdata/config/system_config.json` (and a file system on a blank `/usr/data`). Once, when it is switched on. |
+| `skip_setup` | Snapmaker U1; K1C, K1 SE; Ender-3 V3 KE | U1: `/oem/printer_data/config/gui_config.json` and `snapmaker/{extruder_base_position,bed_mesh_default,input_shaper}.json`; K1C, K1 SE, KE: `/usr/data/creality/userdata/config/system_config.json` (and a file system on a blank `/usr/data`). Once, when it is switched on. On the KE scribbler then runs the printer's own Auto Z offset once (a minute or two), which the printer saves in its printer.cfg itself; the mesh is not made (its slicer profile probes one before every print). |
 | `keep_machine` | Creator 5 (Pro) | the `MACHINE=` line of `/usr/prog/app_startup.sh` (the file as it was kept as `app_startup.sh.scribbler-orig`). Before each start, where it names another model. |
 | `camera_conf` | Creator 5 (Pro) | `/usr/prog/mjpg-streamer` made (empty) and `streamer: ustreamer` in `/usr/data/opencreator/klipper/config/camera.conf`. Before each start, where the eMMC has no FlashForge mjpg_streamer. |
 
