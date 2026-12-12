@@ -493,6 +493,53 @@ The stand-alone test checks each source's size and phase at given speeds and bot
 table's interpolation, and a `rotor` term at 20 mm/s through the mode against the answer a mass
 on a spring gives.
 
+**Checked with a phase-correction plugin** (2026-12-11; tetsu97's klipper-phase-correction v0.16.0
+at 136ece2, Klipper v0.14.0 on a generic CB1 printer with an emulated Octopus v1.1, CoreXY, TMC2209
+in spreadCycle at 16 microsteps, the ADXL345 on the Octopus's EXP2; no speed-ups; host load 7 to
+22 from other work). The profile planted six terms:
+
+    "motors": {"a": {"friction_deg": 3, "drag_deg": 8, "corner_mms": 150, "lag_us": 60},
+               "b": {"friction_deg": 2, "drag_deg": 5, "corner_mms": 200, "lag_us": 40}},
+    A: H1 3 um at 40 (drive), H2 1.5 um at -60 (emf), H4 1.2 um at 120 (rotor)
+    B: H1 2.5 um at -100 (rotor), H2 1.5 um at 30 (drive), H4 a table: 0.6 um at -30 (10 mm/s),
+       1.4 um at 20 (100 mm/s), 0.8 um at 80 (200 mm/s)
+
+- **The true head** (`fsx.py kat` over strokes at 20 to 200 mm/s, both ways): every term within
+  2 % and 0.7° of the model at each window's speed and direction.
+- **The plugin's calibration** (`PHASE_CORRECTION_CALIBRATE`, 13 speeds from 10 to 220 mm/s): its
+  tables follow the planted dependence, as the correction that cancels it (size, phase + 180°).
+  Over the 140 table points where the planted term is 0.5 µm or more, the median error is 4.2 % in
+  size and 2.4° in phase; 137 are within 15°. For example (found, then the planted term at that
+  speed and direction, phases in degrees):
+
+  | Term | 20 mm/s | 52 mm/s | 100 mm/s | 180 mm/s |
+  |---|---|---|---|---|
+  | A H4 rotor, + | 1.17 µm at -77 / 1.21 at 101 | 1.38 at -96 / 1.28 at 90 | 1.71 at -118 / 1.48 at 67 | 2.54 at -154 / 2.12 at 9 |
+  | A H4 rotor, - | 1.25 at -50 / 1.21 at 139 | 1.32 at -31 / 1.28 at 150 | 1.93 at -1 / 1.48 at 173 | 1.97 at 43 / 2.12 at -129 |
+  | A H2 emf, + | 0.32 at 115 / 0.30 at -61 | 0.83 at 115 / 0.78 at -63 | 1.34 at 112 / 1.50 at -65 | 3.06 at 116 / 2.70 at -70 |
+  | A H2 emf, - | 0.26 at -57 / 0.30 at 121 | 0.70 at -53 / 0.78 at 123 | 1.66 at -51 / 1.50 at 125 | 2.87 at -58 / 2.70 at 130 |
+  | B H1 rotor, + | 2.61 at 80 / 2.52 at -103 | 2.58 at 75 / 2.59 at -105 | 2.90 at 73 / 2.82 at -108 | 3.46 at 70 / 3.48 at -115 |
+  | B H1 rotor, - | 2.42 at 85 / 2.52 at -97 | 2.62 at 85 / 2.59 at -95 | 2.76 at 87 / 2.82 at -92 | 3.83 at 99 / 3.48 at -85 |
+
+  The plugin's "pos" tables are the motor's count going up (scribbler's "+"). The largest misses
+  are where the motor's harmonic sits far above the frame's modes, so the head hardly moves
+  (A H4 above 150 mm/s: 20 to 25 % in size, up to 17°), and at 220 mm/s, the top of the run.
+- **`PHASE_CORRECTION_VERIFY`** (10 to 220 mm/s, 3 repeats): motor vibration −94 % on A (2.63 to
+  0.15 µm) and −92 % on B (2.55 to 0.21 µm), all vibration from 20 Hz up −68 % and −66 %.
+- No "stealthChop while measuring" note (the drivers' DRV_STATUS now reports spreadCycle), and no
+  "Move queue overflow" up to 220 mm/s with the plugin's 2 µs step compression.
+
+**What it costs.** Nothing unless a profile plants speed-dependent terms: the model and its speed
+estimate only run for a printer whose profile has `source`, `moving` or `speeds`, and only in a
+model that is following the steps (an accelerometer measuring, the vibration recorder, the
+export). With six planted terms, four of them speed-dependent, each step costs a follower about
+216 ns instead of 103 ns (measured on its own, one core of the development machine). On the
+emulated Octopus during strokes at 20 to 200 mm/s with the vibration recorder on, perf put the
+model at about 1.6 % of the chip emulator's processor time, about 0.15 % of one core; the printer's
+own computer's emulator is not touched. The drivers' live DRV_STATUS costs a clock read and two
+stores a step, about 0.2 % of the chip emulator, within the measurement's noise, and is always on,
+as it is what the chips report. Neither needs a switch.
+
 ### The sensor's timing
 
 A profile's `sensor` block changes when the samples are taken:

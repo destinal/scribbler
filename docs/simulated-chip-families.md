@@ -234,6 +234,10 @@ Klipper v0.14.0 changed these, and the simulated chips have both forms:
 | `query_analog_in ... rest_ticks min_value ...`, answered by `analog_in_state ... value=%hu` for each reading | `query_analog_in ... rest_ticks bytes_per_report min_value ...`, the readings two bytes each in `analog_in_state ... values=%*s`, sent when the next one would not fit in `bytes_per_report` | `klipper_sim.c.inc` |
 | `i2c_write`, `i2c_read` (`i2c_read_response`); no acknowledge stops the chip | `i2c_transfer oid write read_len`, answered by `i2c_response oid i2c_bus_status response`; no acknowledge is status 3 and the chip goes on | `klipper_sim_ldc1612.c.inc` |
 
+Seen on 2026-12-11: a generic CB1 printer with a simulated Octopus v1.1 running Klipper v0.14.0
+(c9559fa) firmware and host: Klipper ready, G28, the heaters' thermistors read (23.9 and 24.0 °C),
+`ACCELEROMETER_QUERY` and `DUMP_TMC` answered. Before, the chip stopped at configuration.
+
 Not modelled yet from v0.14: `trigger_analog` (`config_trigger_analog`, `trigger_analog_*`, the
 `*_attach_trigger_analog` commands, and the new `sos_filter` forms). It replaced
 `ldc1612_setup_home` for an eddy probe's homing and is what mainline's load cell probes use. A

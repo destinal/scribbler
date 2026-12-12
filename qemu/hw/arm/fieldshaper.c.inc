@@ -202,7 +202,8 @@ static void fs_step(BoardState *s, int axis, bool up, int64_t was)
     bool dir_high = up != a->dir_low_is_up, counted = false;
     int mscnt = 0, step = 0;
 
-    if (axis < 4) {
+    if (fs_x && axis < 4) {
+        /* (only the export's position errors use it: nothing a step while no export runs) */
         fs_speed_step(&fs_x_last[axis], &fs_x_v[axis], &fs_x_dir[axis], clock_shared_now(), now - was, a->steps_per_mm);
     }
     if (a->driver >= 0 && a->driver < NDRIVER) {
@@ -294,6 +295,9 @@ static void fs_place(ResFollow *a, const int64_t *cnt, double *u)
 /* follow_advance(): X's or Y's motor (i) has stepped at t (ns), its count moved by delta - its speed for the terms */
 static void fs_moved(ResFollow *a, int i, int64_t t, int64_t delta)
 {
+    if (!a->prof.fs || !a->prof.fs->speed) {
+        return;                             /* (no term goes with speed: nothing a step) */
+    }
     fs_speed_step(&a->fs.step_t[i], &a->fs.v[i], &a->fs.dir[i], t, delta, a->board->axis[i].steps_per_mm);
 }
 

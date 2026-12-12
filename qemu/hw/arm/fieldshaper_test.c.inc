@@ -229,6 +229,7 @@ static void test_fieldshaper(void)
         m.steps_per_mm[0] = 80;
         m.inc[0] = -16;
         p.n = 1;
+        p.speed = true;
         p.mot[0] = (FsMotorModel){ .friction_deg = 3, .drag_deg = 6, .corner_mms = 150, .lag_us = 50 };
         *d = (FsDist){ .kind = FS_POS, .per = FS_PER_ELEC, .motor = 0, .harmonic = 4, .amp = 2, .phase = 1 };
         m.v[0] = 200;

@@ -215,14 +215,14 @@ static double fs_period_mm(const FsDist *d, const FsMotors *m)
  * A motor term's size (um or mm/s^2) at its motor's speed and direction, and what that adds to its phase (rad):
  * 4. at the top.  A term that does not go with speed: its own size, nothing added.
  */
-static double fs_term_size(const FsProfile *p, const FsDist *d, const FsMotors *m, double *dphase)
+static inline double fs_term_size(const FsProfile *p, const FsDist *d, const FsMotors *m, double *dphase)
 {
     const FsMotorModel *mm;
     double v, I, delta, per, amp;
     int k = d->motor, way;
 
     *dphase = 0;
-    if (k < 0 || k > 3 || d->per == FS_PER_FAN || (!d->moving && !d->nspeed && d->source == FS_SRC_DRIVE)) {
+    if (!p->speed || k < 0 || k > 3 || d->per == FS_PER_FAN || (!d->moving && !d->nspeed && d->source == FS_SRC_DRIVE)) {
         return d->amp;
     }
     v = m->v[k];
