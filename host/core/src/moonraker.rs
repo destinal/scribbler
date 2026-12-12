@@ -81,6 +81,17 @@ impl Moonraker {
         self.post("/server/webcams/item", Some(item), Duration::from_secs(10))
     }
 
+    /// A camera out of Moonraker's database, by its uid.
+    pub fn delete_webcam(&self, uid: &str) -> Result<Value> {
+        read(
+            client(Duration::from_secs(3), Duration::from_secs(10))
+                .delete(&format!("{}/server/webcams/item", self.base))
+                .query("uid", uid)
+                .call()
+                .map_err(refusal)?,
+        )
+    }
+
     /// Klipper's objects, as /printer/objects/query gives them ({"print_stats": {...}, ...}).
     pub fn objects(&self, names: &[&str]) -> Result<Value> {
         Ok(self.get(&format!("/printer/objects/query?{}", names.join("&")), Duration::from_secs(5))?["status"].clone())

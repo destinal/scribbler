@@ -655,11 +655,34 @@ fn streamer_urls(port: u64) -> Option<(String, String)> {
     None
 }
 
+/// A camera entry of the firmware's own that a browser on this computer can use: its stream is on
+/// the printer's web server (a path alone: SimpleAF's /webcam/?action=stream, through the
+/// forwarded web page's port) or on this computer. Not one that names the printer's address on
+/// the emulator's network (OpenCreator's http://10.0.2.15:8080).
+fn usable_here(w: &Value) -> bool {
+    let url = w["stream_url"].as_str().unwrap_or("");
+    // (the host of an address with one: without its port)
+    let host = url.split_once("://").map(|(_, rest)| {
+        let at = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if at.ends_with(']') {
+            at
+        } else {
+            at.rsplit_once(':').map_or(at, |(h, _)| h)
+        }
+    });
+    w["name"] != MOONRAKER_CAM
+        && w["enabled"] != false
+        && (url.starts_with('/') || host.is_some_and(|h| matches!(h, "127.0.0.1" | "localhost" | "[::1]")))
+}
+
 /// While the printer runs (a thread of its run): where it has a camera and Moonraker, a camera
 /// entry of scribbler's own ("scribbler") in Moonraker's database, pointing at the streamer's
 /// port as forwarded to this computer - the firmware's own entries name the printer's address on
 /// the emulator's network, which a browser here cannot reach (OpenCreator's http://10.0.2.15:8080).
 /// Those are left as they are. Put in once the streamer answers with a picture; again if changed.
+/// Not where the firmware's own entry already works here (SimpleAF's, `usable_here`): the camera
+/// would be listed twice in Fluidd and Mainsail. Ours is taken out again if it was put in before
+/// the firmware's came.
 fn keep_in_moonraker(id: String) {
     let mut said = String::new();
     std::thread::spawn(move || loop {
@@ -676,6 +699,16 @@ fn keep_in_moonraker(id: String) {
         let mk = crate::moonraker::Moonraker::at(net as u16 + 3);
         let Ok(list) = mk.webcams() else { continue };
         let ours = list["webcams"].as_array().into_iter().flatten().find(|w| w["name"] == MOONRAKER_CAM).cloned();
+        if list["webcams"].as_array().into_iter().flatten().any(usable_here) {
+            if let Some(uid) = ours.as_ref().and_then(|w| w["uid"].as_str()) {
+                if mk.delete_webcam(uid).is_ok() {
+                    println!(
+                        "camera: \"{MOONRAKER_CAM}\" taken out of Moonraker's cameras: the firmware's own entry works on this computer"
+                    );
+                }
+            }
+            continue;
+        }
         let base = format!("http://127.0.0.1:{port}/");
         if ours.as_ref().is_some_and(|w| w["stream_url"].as_str().is_some_and(|u| u.starts_with(&base)) && w["enabled"] == true) {
             continue;
@@ -895,6 +928,20 @@ fn pass(r: &mut Renderer, want: &str, out: &mut Box<dyn Stream>, info: &mut Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_firmware_camera_entry_that_works_here_needs_none_of_ours() {
+        let simpleaf = json!({"name": "default", "enabled": true, "stream_url": "/webcam/?action=stream"});
+        let opencreator = json!({"name": "Camera", "enabled": true, "stream_url": "http://10.0.2.15:8080/?action=stream"});
+        assert!(usable_here(&simpleaf));
+        assert!(!usable_here(&opencreator));
+        assert!(usable_here(&json!({"name": "c", "stream_url": "http://127.0.0.1:8702/stream"})));
+        assert!(usable_here(&json!({"name": "c", "stream_url": "http://[::1]/stream"})));
+        assert!(!usable_here(&json!({"name": "c", "stream_url": "http://printer.local/stream"})));
+        // (ours, or one switched off, is not the firmware's working one)
+        assert!(!usable_here(&json!({"name": MOONRAKER_CAM, "stream_url": "http://127.0.0.1:8702/stream"})));
+        assert!(!usable_here(&json!({"name": "default", "enabled": false, "stream_url": "/webcam/?action=stream"})));
+    }
 
     #[test]
     fn words() {
