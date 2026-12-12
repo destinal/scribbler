@@ -2,7 +2,7 @@
 
 What changed in each release of scribbler, newest first.
 
-## Unreleased
+## 0.1.31 - 2026-12-12
 
 - **Attached CFS boxes routed to a head now get cut:** a cutter lever on the head (the hardware file's struck lever, now struck along X or Y, either way) cuts the fed filament, where before the head's cuts stayed at 0.
 
@@ -36,6 +36,9 @@ What changed in each release of scribbler, newest first.
 - **Fix: after a power cut the print went on in the air.** A printer's head now stays where it was when the printer was switched off or lost its power, as a real printer's motors and lead screws hold it; before, every start put it back over the bed's middle, 20 mm up. A power-loss resume, which trusts the height it saved, then laid the rest of the print 20 mm above the part, and the 3D view showed it hanging there with a wedge missing from the first layer. The plastic already laid also stays on the bed (and in the 3D view) across a restart, until you clear the bed.
 - **The height check: printing at the wrong height is caught.** While a print lays plastic, scribbler compares how high the nozzle truly is over the bed under it (the bed's shape and tilt included) with the height the G-code asked for. A print laid in the air (a wrong offset, Klipper's Z out of step, a resume that declared the wrong height) or pressed into the bed raises a warning naming the layer and both heights, in the printer window and in `scribbler status` ("plastic_laid", with the layer count and the first layer's true height), and fails `run-test` ("wrong-height"). Bed meshes, the Z offset and babystepping stay within its tolerance (0.5 mm; `scribbler set ID height_check_mm=N` or `off`). On by default: it's a diagnostic. `run-test` also works on a printer reached only through adb now (a stock KE without Wi-Fi).
 - **Known issues:**
+  - The 3D view can draw a very slow stretch of printing (under about 7.5 mm/s, such as the first moves after a power-loss resume) as a straight strand from corner to corner. The print itself is right; only the drawing is wrong.
+  - The printer window's status line can run a long height warning into the next text.
+  - A Raspberry Pi printer with outside access off keeps the clock its image starts with, so Klipper rebuilds its C helper at every start (several minutes on a Zero 2 W).
   - A new Raspberry Pi Zero 2 W printer can hang after the reboot of its first start (no network, nothing answers). Switching it off and on again gets past it.
   - A K1 mainboard on a Raspberry Pi with your own Klipper build: the emulated chip runs at Creality's 120 MHz instead of the 72 MHz the build sets up, so Klipper shuts it down at the first move ("Missed scheduling of next digital out event"). With Creality's own firmware for the board it works with Klipper v0.14, once a `[temperature_sensor]` of type `temperature_mcu` for it is taken out: v0.14 refuses it with "MCU temperature not supported on gd32f303xe", as it would on the real board.
 
