@@ -1,0 +1,257 @@
+{
+  "format": 3,
+  "title": "Klipper printer on a Raspberry Pi 3 Model B",
+  "draft": {
+    "model": "generic-pi3b",
+    "accepted": true
+  },
+  "boards": {
+    "host": {
+      "is": "raspberrypi/pi3b"
+    },
+    "main": {
+      "is": "bigtreetech/octopus-v1.1",
+      "chips": {
+        "mcu": {
+          "uid": "3A0028001951303439363932",
+          "run": "emulated"
+        }
+      }
+    }
+  },
+  "nets": [
+    {
+      "join": [
+        "host",
+        "main.HOST"
+      ],
+      "device": "/dev/serial/by-id/usb-Klipper_stm32f446xx_3A0028001951303439363932-if00"
+    }
+  ],
+  "parts": {
+    "stepper_x": {
+      "is": "motor/stepper",
+      "on": "main.MOTOR0",
+      "driver": {
+        "is": "driver/standalone",
+        "uart": null
+      },
+      "drives": "x"
+    },
+    "x_stop": {
+      "is": "endstop/switch",
+      "on": "main.STOP0",
+      "at": {
+        "joint": "x",
+        "pos": 0
+      },
+      "cfg": "stepper_x",
+      "set": {
+        "pressed": "high"
+      },
+      "marks": {
+        "at": "from-config"
+      }
+    },
+    "stepper_y": {
+      "is": "motor/stepper",
+      "on": "main.MOTOR1",
+      "driver": {
+        "is": "driver/standalone",
+        "uart": null
+      },
+      "drives": "y"
+    },
+    "y_stop": {
+      "is": "endstop/switch",
+      "on": "main.STOP1",
+      "at": {
+        "joint": "y",
+        "pos": 0
+      },
+      "cfg": "stepper_y",
+      "set": {
+        "pressed": "high"
+      },
+      "marks": {
+        "at": "from-config"
+      }
+    },
+    "stepper_z": {
+      "is": "motor/stepper",
+      "on": "main.MOTOR2",
+      "driver": {
+        "is": "driver/standalone",
+        "uart": null
+      },
+      "drives": "z"
+    },
+    "z_stop": {
+      "is": "endstop/switch",
+      "on": "main.STOP2",
+      "at": {
+        "joint": "z",
+        "pos": 0.5
+      },
+      "cfg": "stepper_z",
+      "set": {
+        "pressed": "high"
+      },
+      "marks": {
+        "at": "from-config"
+      }
+    },
+    "extruder": {
+      "is": "motor/stepper",
+      "on": "main.MOTOR4",
+      "driver": {
+        "is": "driver/standalone",
+        "uart": null
+      },
+      "drives": "e"
+    },
+    "hotend": {
+      "is": "heater/hotend",
+      "on": "main.HE0",
+      "mount": {
+        "body": "head"
+      },
+      "cfg": "extruder",
+      "set": {
+        "watts": 60
+      },
+      "marks": {
+        "watts": "guessed"
+      }
+    },
+    "hotend_temp": {
+      "is": "thermistor/ntc-100k",
+      "on": "main.T0",
+      "senses": "hotend",
+      "cfg": "extruder"
+    },
+    "bed_heater": {
+      "is": "heater/bed",
+      "on": "main.BED_OUT",
+      "mount": {
+        "body": "bed"
+      },
+      "cfg": "heater_bed",
+      "set": {
+        "watts": 300
+      },
+      "marks": {
+        "watts": "guessed"
+      }
+    },
+    "bed_temp": {
+      "is": "thermistor/semitec-104gt2",
+      "on": "main.TB",
+      "senses": "bed_heater",
+      "cfg": "heater_bed"
+    },
+    "part_fan": {
+      "is": "fan/fan",
+      "on": "main.FAN0",
+      "mount": {
+        "body": "head"
+      },
+      "cfg": "fan",
+      "marks": {
+        "mount": "inferred"
+      }
+    }
+  },
+  "mechanics": {
+    "kinematics": {
+      "type": "cartesian",
+      "motors": {
+        "x": "stepper_x",
+        "y": "stepper_y",
+        "z": "stepper_z",
+        "e": "extruder"
+      }
+    },
+    "bodies": {
+      "frame": {},
+      "gantry": {},
+      "head": {},
+      "bed": {
+        "size": [
+          200,
+          200
+        ],
+        "marks": {
+          "size": "inferred"
+        }
+      }
+    },
+    "joints": {
+      "x": {
+        "moves": "head",
+        "on": "gantry",
+        "axis": "x",
+        "range": [
+          0,
+          200
+        ],
+        "mm_per_rev": 40,
+        "marks": {
+          "range": "from-config",
+          "mm_per_rev": "from-config"
+        }
+      },
+      "y": {
+        "moves": "bed",
+        "on": "frame",
+        "axis": "y",
+        "range": [
+          0,
+          200
+        ],
+        "mm_per_rev": 40,
+        "marks": {
+          "range": "from-config",
+          "mm_per_rev": "from-config"
+        }
+      },
+      "z": {
+        "moves": "gantry",
+        "on": "frame",
+        "axis": "z",
+        "range": [
+          0,
+          200
+        ],
+        "mm_per_rev": 8,
+        "marks": {
+          "range": "from-config",
+          "mm_per_rev": "from-config"
+        }
+      },
+      "e": {
+        "moves": "filament",
+        "on": "head",
+        "mm_per_rev": 33.5,
+        "marks": {
+          "mm_per_rev": "from-config"
+        }
+      }
+    },
+    "tools": [
+      {
+        "id": 0,
+        "body": "head",
+        "nozzle": [
+          0,
+          0,
+          0
+        ],
+        "heater": "hotend"
+      }
+    ]
+  },
+  "notes": [
+    "heaters: 60 W hotend, 300 W bed"
+  ]
+}

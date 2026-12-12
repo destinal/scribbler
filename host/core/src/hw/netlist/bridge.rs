@@ -401,6 +401,10 @@ const READ: &[(&str, &[&str])] = &[
     ("struck-lever", &["struck_along", "x", "y", "touch", "home", "end"]),
     ("region", &["name", "x", "y_from", "min_z", "enter"]),
     ("usb-adapter", &["chip", "baud"]),
+    // OpenAMS's: the run reads them (`crate::openams::fitted`)
+    ("ams", &["serial", "tube"]),
+    ("ams-buffer", &["tube"]),
+    ("ams-splitter", &["tube"]),
     // a camera: the run reads them (`crate::webcam::fitted`)
     ("camera", &["identity", "res", "fps", "h264", "port", "power", "pos", "look", "fov", "on", "render"]),
     ("unit", &["version", "tube", "self_start_s"]),
@@ -1443,6 +1447,8 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             "net" => {}
             // a camera on USB: no part of the simulated machine; the run plugs it in (`crate::webcam::fitted`)
             "camera" => {}
+            // OpenAMS's Cortex Bridge, its buffer, splitter and AMS units: the run plugs the bridge in (`crate::openams`)
+            r if crate::openams::RULES.contains(&r) => {}
             // an eddy probe that is a Klipper chip of its own on the USB socket (the BTT Eddy): the record `scribbler
             // attach` keeps for one, which a start fits exactly as it fits an attached one (`probes::fit`) - its chip
             // one more of "mcus", its coil a probe of kind "eddy" over the simulated bed
@@ -1886,6 +1892,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             ));
         }
     }
+    refused.extend(crate::openams::chain_issues(m));
     if !refused.is_empty() {
         return Err(refused);
     }

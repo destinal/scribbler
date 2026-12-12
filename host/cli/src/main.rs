@@ -247,6 +247,16 @@ const USAGE: &str = "usage: scribbler <command>
                                      and to a feed unit (CFS nano): nano_a=out (inlet A: the filament pulled out), =in, =empty,
                                      =jam, =clog (blocked beyond the unit), =ok; nano=off (its cable pulled), =on; a K3's spool tags: tag_a=off (not
                                      read), =on, tag_a=pla/FF0000/80 (another spool), tags=off (the readers' cable pulled), =on
+                                     and to OpenAMS's AMS units (hw ID add-kit openams/cortex-bridge): ams1a=pla/E53935/80/bambu:GFA00
+                                     (a spool in bay a of ams1: MATERIAL/COLOUR/PERCENT, then bambu:CODE for a Bambu tag),
+                                     =petg/00AE42/100 (no tag), =none, =out, =in, =empty (it runs out), =jam (stuck in the
+                                     AMS), =clog (blocked past the buffer, before the head), =ok; ams1a_tag=unreadable|ok;
+                                     ams2_rh=55, ams2_temp=27, ams2_door=open|closed, ams2_heater=overheat|ok,
+                                     ams2_fan=stalled|ok; ams2=off (its 6-pin cable pulled: it and those behind it), =on;
+                                     bridge=off (the bridge's 24 V), =on; bridge_usb=out (its USB cable pulled), =in;
+                                     buffer=stuck (the buffer's slider sticks), =ok
+  ams ID                             OpenAMS's Cortex Bridge and its AMS units: USB and 24 V, the relay, the buffer,
+                                     the cutter's cuts, each unit's /dev/oams port and state, each bay's spool and tag
   clear-bed ID                       take the printed part off the bed, as the window's Clear the bed does: every window
                                      (one opened later too) and the printer's webcams show the bed empty; the next
                                      print shows on it
@@ -764,7 +774,12 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      goes (cutter_lever.x=34,46, cutter_switch.on=nozzle.nozzle.PA9 - the kit's other
                                      choices are listed when one is taken); boxes=0..4. remove-kit: its parts out again.
                                      On a printer with its own hardware file, `set ID cfs_kit=on|off`, `cfs=N` and
-                                     `cfs_emulation=` change these parts
+                                     `cfs_emulation=` change these parts. openams/cortex-bridge (the generic Raspberry Pi 3
+                                     printer): a Cortex Bridge in a USB socket, Bambu's buffer, ams=ams-2-pro,ams-ht (up to
+                                     four AMS, chained in that order; one AMS 2 Pro by default), a splitter and a cutter
+                                     lever. Part by part: `hw ID add openams-bridge`, `hw ID add ams-2-pro` (or ams-1,
+                                     ams-ht: at the end of the chain), `hw ID add cutter-lever`. On a running printer the
+                                     bridge, and AMS units at the end of its chain, are plugged in and out at once
   hw ID holder N X Y                 a Creator 5's tool holder N has moved to X, Y (bracket replaced or bumped). The
                                      firmware isn't told; `hw ID` shows where it thinks each holder is
   hw ID lint [--strict] [--all] [--json] | ack KEY|N|all | unack KEY|all | fix KEY|N|--all-from-config
@@ -1283,6 +1298,12 @@ fn go(args: &[String]) -> Result<()> {
         "mkdir" => files::mkdir(&id()?, &args[2.min(args.len())..])?,
         "usb" => usb::run(args)?,
         "attach" | "detach" => attach::run(args)?,
+        // OpenAMS's Cortex Bridge and its AMS units, as the running bridge reports them
+        "ams" => {
+            for l in scribbler_core::openams::report(&id()?)? {
+                println!("{l}");
+            }
+        }
         "can" => can::run(args)?,
         "sound" => {
             // the tones the printer's buzzers have made since it was switched on; --follow: and those to come;

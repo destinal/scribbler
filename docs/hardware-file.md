@@ -808,7 +808,7 @@ A connector:
 | `fits`, `excludes` | lists of text | Models it can be added to; models that have it built in. |
 | `needs` | object | The kit's name for a board → the board definition the machine must have. |
 | `parts` | object | The parts it adds. Like parts of a hardware file, with the kit's board names in `on`. A part may also have `takes`: the machine's part it replaces. |
-| `params` | object | What is asked when the kit is added: `about`, `default`, `range`, `repeats`. |
+| `params` | object | What is asked when the kit is added: `about`, `default`, `range`, `repeats` (a whole number: that part added so many times), or `chain` (a list of words, `ams=ams-2-pro,ams-ht`: that part added once for each, its type by the word in `types`, each plugged into the one before through its port `through`). |
 | `variants` | object | Template → part → the values that differ on that model. |
 | `marks` | object | Template → `part`, `note`, and `guessed`: the values marked `"guessed"` there. |
 | `config` | object | `note`: what the firmware's configuration needs. |

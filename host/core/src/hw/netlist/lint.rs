@@ -1322,6 +1322,35 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
             {
                 c.out.ok += 1;
             }
+            // an AMS behind OpenAMS's Cortex Bridge: the relay's port for it, by its uid (`crate::openams`)
+            (None, Some(val)) if val.text.trim().starts_with("/dev/oams/") => {
+                let wants = val.text.trim().trim_start_matches("/dev/oams/").to_ascii_lowercase();
+                let ams: Vec<(String, String)> = m
+                    .parts
+                    .iter()
+                    .filter(|p| p.rule == "ams")
+                    .filter_map(|p| Some((p.id.clone(), crate::openams::uid_of_part(&p.is, &p.id, p.params.get("serial"))?)))
+                    .collect();
+                if ams.iter().any(|(_, uid)| *uid == wants) {
+                    c.out.ok += 1;
+                } else {
+                    c.find(
+                        Class::NoStart,
+                        format!("{section}.serial={}", val.text.trim()),
+                        format!("[{section}] serial {}", val.text.trim()),
+                        Some(val),
+                        format!(
+                            "no AMS of the hardware file has the uid {wants} ({}): Klipper will wait for it and stop",
+                            if ams.is_empty() {
+                                "it has no AMS".to_string()
+                            } else {
+                                format!("its AMS: {}", ams.iter().map(|(n, u)| format!("{n} /dev/oams/{u}")).collect::<Vec<_>>().join(", "))
+                            }
+                        ),
+                        None,
+                    );
+                }
+            }
             (None, Some(val)) if !is_host(cfg, section) => {
                 let chips: Vec<String> = m
                     .chips

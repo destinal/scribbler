@@ -108,7 +108,6 @@ pub fn name_taken(m: &Machine, name: &str) -> bool {
     stored(m, "adapters").iter().chain(stored(m, "units").iter()).any(|x| text(x, "name") == name)
         || crate::webcam::all(m).iter().any(|x| text(x, "name") == name)
         || crate::buffers::stored(m).iter().any(|x| text(x, "name") == name)
-        || name == crate::openams::NAME
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -745,7 +744,7 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         return crate::buffers::attach(m, words, say);
     }
     if crate::openams::is_bridge(what) {
-        return crate::openams::attach(m, words, say);
+        return crate::openams::attach(m);
     }
     let cat = catalogue();
     let option = |key: &str| words.iter().find_map(|a| a.strip_prefix(key).and_then(|v| v.strip_prefix('=')));
@@ -1124,7 +1123,7 @@ pub fn fit(m: &Machine, desc: &mut Value, run: &Path) {
         let _ = std::fs::remove_file(run.join(format!("world.feed{h}")));
     }
     // (OpenAMS's Cortex Bridge feeds head 0 through its AMS units' tubes: openams.rs)
-    let bridge = crate::openams::stored(m).is_some();
+    let bridge = crate::openams::fitted(m).is_some();
     if desc["box"].is_object() || own_boxes(m) > 0 || !(bridge || stored(m, "units").iter().any(is_box)) {
         return;
     }
@@ -1214,9 +1213,6 @@ pub fn detach(m: &mut Machine, name: &str, say: &dyn Fn(&str)) -> Result<Value> 
         return Ok(c);
     }
     if let Some(b) = crate::buffers::detach(m, name, say)? {
-        return Ok(b);
-    }
-    if let Some(b) = crate::openams::detach(m, name, say)? {
         return Ok(b);
     }
     let (mut adapters, mut units) = (stored(m, "adapters"), stored(m, "units"));

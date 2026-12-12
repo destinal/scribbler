@@ -57,9 +57,9 @@
 #define CB_RESTART_NS   300000000LL     /* a unit that resets is offline this long (chosen) */
 #define CB_IN_MAX       4096
 /* the filament path (filament_path.c.inc), all chosen: */
-#define CB_AMS_TUBE     1000.0          /* mm of tube from an AMS to the splitter */
-#define CB_SPLIT_TUBE   150.0           /* ... from the splitter to Bambu's buffer */
-#define CB_BUF_TUBE     450.0           /* ... from the buffer to the head */
+#define CB_AMS_TUBE     1000.0          /* mm of tube from an AMS to the splitter (each unit's own: units=) */
+#define CB_SPLIT_TUBE   150.0           /* ... from the splitter to Bambu's buffer (split-tube=) */
+#define CB_BUF_TUBE     450.0           /* ... from the buffer to the head (buffer-tube=) */
 #define CB_BUF_TRAVEL   20.0            /* the buffer's travel, mm (0.5 of it: at rest) */
 #define CB_GEARS        25.0            /* mm from the head's entry to the extruder's gears (as the CFS's) */
 #define CB_CUTTER       15.0            /* ... to the cutter's blade: 10 mm above the gears */
@@ -77,7 +77,7 @@ typedef struct CbNode {
     CbMux *mux;
     int index;
     char model[8];                      /* "ams1", "ams2", "ams_ht" */
-    char name[16];                      /* "ams1" ...: its place in the chain, as scribbler names it */
+    char name[16];                      /* "ams1" ...: scribbler's name for it (the part's; ams + its place by default) */
     uint8_t uid[CB_UID], identity[12];
     bool powered;                       /* its cable in the chain (with the bridge's 24 V: reachable) */
     bool online;                        /* as the roster says (false while it restarts) */
@@ -106,7 +106,9 @@ struct CbMux {
     uint8_t in[CB_IN_MAX];
     int in_len;
     int64_t now;
+    bool started;                       /* the units' programs run (cb_start) */
     uint64_t messages_in, messages_out, dropped, refused;
+    double split_tube, buf_tube;        /* mm: the splitter to Bambu's buffer, the buffer to the head */
     /* the filament path the units share: their tubes to the splitter, Bambu's buffer, the head */
     FpPaths fp;
     int64_t world_at;                   /* the motion is reckoned up to here (0: not yet) */
@@ -331,6 +333,28 @@ static void cb_node_run(CbNode *n, int64_t now)
     }
 }
 
+/* a unit's own tube to the splitter (mm): its filament's way from the hub to the head */
+static void cb_node_tube(CbNode *n, double tube)
+{
+    n->tube = tube;
+    KS_OAMS(n->k)->fil.tube = tube + n->mux->split_tube + n->mux->buf_tube;
+}
+
+/* the tubes after the splitter (mm): to Bambu's buffer, and from it to the head */
+static void cb_tubes(CbMux *m, double split, double buf)
+{
+    int i;
+
+    m->split_tube = split;
+    m->buf_tube = buf;
+    m->fp.tube = CB_AMS_TUBE + split + buf;
+    m->fp.joint = split + buf;
+    m->fp.xbuf_at = buf;
+    for (i = 0; i < m->n; i++) {
+        cb_node_tube(&m->node[i], m->node[i].tube);
+    }
+}
+
 /*
  * A unit of this model ("ams1", "ams2", "ams_ht") in the chain's place `index`, its uid and identity
  * (12 bytes).  False: no such model, or no dictionary.
@@ -375,9 +399,8 @@ static bool cb_node_make(CbMux *m, int index, const char *model, const uint8_t u
     }
     n->mhz = (uint64_t)(n->k->freq / 1e6 + 0.5);
     ks_oams_set_identity(n->k, identity);
-    n->tube = CB_AMS_TUBE;
-    KS_OAMS(n->k)->fil.tube = n->tube + CB_SPLIT_TUBE + CB_BUF_TUBE;
     KS_OAMS(n->k)->fp = &m->fp;
+    cb_node_tube(n, CB_AMS_TUBE);
     fp_add(&m->fp, &KS_OAMS(n->k)->fil, index);
     n->powered = true;
     if (index >= m->n) {
@@ -546,13 +569,11 @@ static void cb_init(CbMux *m)
 {
     m->power = true;
     m->generation = 1;
-    m->fp.tube = CB_AMS_TUBE + CB_SPLIT_TUBE + CB_BUF_TUBE;
     m->fp.gears = CB_GEARS;
     m->fp.cutter = CB_CUTTER;
     m->fp.nozzle = CB_NOZZLE;
-    m->fp.joint = CB_SPLIT_TUBE + CB_BUF_TUBE;
     m->fp.inlet = CB_INLET;
-    m->fp.xbuf_at = CB_BUF_TUBE;
+    cb_tubes(m, CB_SPLIT_TUBE, CB_BUF_TUBE);
     m->fp.xtravel[0] = CB_BUF_TRAVEL;
     m->fp.xrest = 0.5;
     m->fp.xslack[0] = CB_BUF_TRAVEL * m->fp.xrest;
@@ -684,6 +705,7 @@ static void cb_start(CbMux *m, int64_t now)
 
     m->now = now;
     m->world_at = now ? now : 1;
+    m->started = true;
     for (i = 0; i < m->n; i++) {
         cb_node_start(&m->node[i]);
     }
@@ -752,6 +774,160 @@ static bool cb_spool(const char *word, bool *present, int *tag, KsOamsTag *t, in
     return true;
 }
 
+/* n bytes from 2n hexadecimal digits */
+static bool cb_hex_bytes(const char *text, size_t len, uint8_t *out, int n)
+{
+    int i;
+
+    if (len != (size_t)n * 2) {
+        return false;
+    }
+    for (i = 0; i < 2 * n; i++) {
+        char c = text[i];
+        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+
+        if (v < 0) {
+            return false;
+        }
+        out[i / 2] = i % 2 ? (out[i / 2] | v) : v << 4;
+    }
+    return true;
+}
+
+/*
+ * A unit in the chain's place `index` from its word MODEL/UID/IDENTITY[/NAME[/TUBE]]: "ams2/3f09d2c41701/<24 hex>/ams1/1000"
+ * (the model's name as the bridge has it: ams1, ams2 or ams_ht; 12 and 24 hexadecimal digits; scribbler's name for it,
+ * "ams" and digits; its tube to the splitter in mm).  False with why: not such a word, or a uid or name the chain has.
+ */
+static bool cb_unit_word(CbMux *m, int index, const char *word, char *why, size_t why_len)
+{
+    const char *f[6] = { 0 };
+    size_t len[6] = { 0 };
+    char model[8], name[16];
+    uint8_t uid[CB_UID], identity[12];
+    double tube = CB_AMS_TUBE;
+    int nf = 0, i;
+
+    for (f[0] = word; nf < 6; nf++) {
+        const char *slash = strchr(f[nf], '/');
+
+        len[nf] = slash ? (size_t)(slash - f[nf]) : strlen(f[nf]);
+        if (!slash) {
+            nf++;
+            break;
+        }
+        f[nf + 1] = slash + 1;
+    }
+    if (nf < 3 || nf > 5 || len[0] >= sizeof(model) || !cb_hex_bytes(f[1], len[1], uid, CB_UID) ||
+        !cb_hex_bytes(f[2], len[2], identity, 12)) {
+        snprintf(why, why_len, "an AMS is MODEL/UID/IDENTITY[/NAME[/TUBE]] (ams1, ams2 or ams_ht; 12 and 24 hexadecimal digits), "
+                 "not \"%s\"", word);
+        return false;
+    }
+    snprintf(model, sizeof(model), "%.*s", (int)len[0], f[0]);
+    snprintf(name, sizeof(name), "ams%d", index + 1);
+    if (nf > 3) {
+        bool ok = len[3] > 3 && len[3] < sizeof(name) && !strncmp(f[3], "ams", 3);
+
+        for (i = 3; ok && i < (int)len[3]; i++) {
+            ok = f[3][i] >= '0' && f[3][i] <= '9';
+        }
+        if (!ok) {
+            snprintf(why, why_len, "an AMS's name is ams and a number (its words are ams1a=...): not \"%.*s\"", (int)len[3], f[3]);
+            return false;
+        }
+        snprintf(name, sizeof(name), "%.*s", (int)len[3], f[3]);
+    }
+    if (nf > 4) {
+        char *end;
+
+        tube = strtod(f[4], &end);
+        if (end == f[4] || *end || tube < 10 || tube > 10000) {
+            snprintf(why, why_len, "an AMS's tube to the splitter is 10 to 10000 mm: not \"%s\"", f[4]);
+            return false;
+        }
+    }
+    for (i = 0; i < m->n; i++) {
+        if (i != index && (!memcmp(m->node[i].uid, uid, CB_UID) || !strcmp(m->node[i].name, name))) {
+            snprintf(why, why_len, "the chain has %s already (or its uid)", m->node[i].name);
+            return false;
+        }
+    }
+    if (!cb_node_make(m, index, model, uid, identity)) {
+        snprintf(why, why_len, "no AMS model \"%s\" (ams1, ams2 or ams_ht)", model);
+        return false;
+    }
+    snprintf(m->node[index].name, sizeof(m->node[index].name), "%s", name);
+    cb_node_tube(&m->node[index], tube);
+    return true;
+}
+
+/*
+ * "plug=MODEL/UID/IDENTITY/NAME/TUBE": an AMS plugged in at the end of the chain while the bridge runs.  It
+ * starts at once and the roster says so (a new generation), as when its 6-pin cable goes into the last unit.
+ * Behind a unit whose cable is out, it is cut off with it.
+ */
+static bool cb_plug(CbMux *m, const char *word, char *why, size_t why_len)
+{
+    int index = m->n;
+    CbNode *n = &m->node[index];
+
+    if (index >= CB_NODES) {
+        snprintf(why, why_len, "a Cortex Bridge takes up to %d AMS units", CB_NODES);
+        return false;
+    }
+    if (!cb_unit_word(m, index, word, why, why_len)) {
+        return false;
+    }
+    n->powered = !index || m->node[index - 1].powered;
+    if (m->started) {
+        cb_node_start(n);
+        cb_links(m);
+        cb_roster_changed(m);
+        if (m->wake) {
+            m->wake(m->opaque, n->index, m->now);
+        }
+    }
+    cb_note(m, "%s plugged in at the end of the chain (%d AMS)", n->name, m->n);
+    return true;
+}
+
+/*
+ * "unplug=NAME": the last AMS of the chain taken away while the bridge runs (its cable pulled for good); the
+ * roster no longer has it.  Refused for a unit in the middle of the chain, and for one whose filament is out of
+ * it, towards the head (unload it first).
+ */
+static bool cb_unplug(CbMux *m, const char *name, char *why, size_t why_len)
+{
+    CbNode *n = m->n ? &m->node[m->n - 1] : NULL;
+    int i;
+
+    if (!n || strcmp(n->name, name)) {
+        for (i = 0; i + 1 < m->n && strcmp(m->node[i].name, name); i++) {
+        }
+        snprintf(why, why_len, i + 1 < m->n ? "%s is not the last AMS of the chain: unplug the ones behind it first"
+                                             : "the chain has no %s", name);
+        return false;
+    }
+    if (KS_OAMS(n->k)->fil.out >= 0) {
+        snprintf(why, why_len, "%s's filament is out of it, towards the head: unload it first", name);
+        return false;
+    }
+    if (m->wake) {
+        m->wake(m->opaque, n->index, INT64_MAX);
+    }
+    fp_remove(&m->fp, &KS_OAMS(n->k)->fil);
+    ksim_free(n->k);
+    free(n->blob);
+    memset(n, 0, sizeof(*n));
+    m->n--;
+    if (m->started) {
+        cb_roster_changed(m);
+    }
+    cb_note(m, "%s unplugged (%d AMS left)", name, m->n);
+    return true;
+}
+
 /*
  * One word of the person at the printer: "ams1a=SPOOL" (a spool in bay a of the first AMS; "none"),
  * "ams1a=out" / "=in" (its filament pulled out of the inlet, put back), "ams1a=empty" (its spool runs out
@@ -762,15 +938,16 @@ static bool cb_spool(const char *word, bool *present, int *tag, KsOamsTag *t, in
 static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
 {
     const char *eq = strchr(word, '=');
-    char key[32];
+    char keybuf[32], *key = keybuf;
+    const char *rest = "";
     int u = -1, b = -1;
     CbNode *n;
 
-    if (!eq || eq - word >= (int)sizeof(key)) {
+    if (!eq || eq - word >= (int)sizeof(keybuf)) {
         snprintf(why, why_len, "\"%s\"? amsNx=SPOOL|none|out|in, amsNx_tag=unreadable|ok, amsN=off|on, bridge=off|on", word);
         return false;
     }
-    snprintf(key, sizeof(key), "%.*s", (int)(eq - word), word);
+    snprintf(keybuf, sizeof(keybuf), "%.*s", (int)(eq - word), word);
     eq++;
     cb_world(m, m->now);
     if (!strcmp(key, "bridge")) {
@@ -793,20 +970,43 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
         }
         return true;
     }
-    if (strncmp(key, "ams", 3) || key[3] < '1' || key[3] > '4') {
+    if (!strcmp(key, "plug")) {
+        return cb_plug(m, eq, why, why_len);
+    }
+    if (!strcmp(key, "unplug")) {
+        return cb_unplug(m, eq, why, why_len);
+    }
+    if (strncmp(key, "ams", 3) || key[3] < '0' || key[3] > '9') {
         snprintf(why, why_len, "\"%s\"? amsNx=..., amsN=off|on or bridge=off|on", key);
         return false;
     }
-    u = key[3] - '1';
-    if (u >= m->n) {
-        snprintf(why, why_len, "there is no ams%d (the bridge has %d)", u + 1, m->n);
-        return false;
+    /* the unit by its name: "ams" and its digits; then nothing (the unit), "_..." (its air) or a bay's letter */
+    {
+        size_t len = 3;
+        char name[16];
+
+        while (key[len] >= '0' && key[len] <= '9') {
+            len++;
+        }
+        snprintf(name, sizeof(name), "%.*s", (int)len, key);
+        for (u = 0; u < m->n && strcmp(m->node[u].name, name); u++) {
+        }
+        if (u == m->n) {
+            char names[64] = "";
+
+            for (b = 0; b < m->n; b++) {
+                snprintf(names + strlen(names), sizeof(names) - strlen(names), "%s%s", b ? ", " : "", m->node[b].name);
+            }
+            snprintf(why, why_len, "there is no %s (the bridge's AMS units: %s)", name, m->n ? names : "none");
+            return false;
+        }
+        n = &m->node[u];
+        rest = key + len;
     }
-    n = &m->node[u];
-    if (key[4] == '_') {
+    if (rest[0] == '_') {
         /* the unit's air and its dryer: amsN_rh=PERCENT, amsN_temp=DEGREES, amsN_door=open|closed, amsN_heater=overheat|ok, amsN_fan=stalled|ok */
         KsOams *o = KS_OAMS(n->k);
-        const char *what = key + 5;
+        const char *what = rest + 1;
         char *end;
         double v = strtod(eq, &end);
 
@@ -827,7 +1027,7 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
         }
         return true;
     }
-    if (!key[4]) {
+    if (!rest[0]) {
         if (strcmp(eq, "off") && strcmp(eq, "on")) {
             snprintf(why, why_len, "%s=off or %s=on", key, key);
             return false;
@@ -835,7 +1035,7 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
         cb_chain(m, u, !strcmp(eq, "on"));
         return true;
     }
-    b = key[4] - 'a';
+    b = rest[0] - 'a';
     if (b < 0 || b >= KS_OAMS(n->k)->bays) {
         snprintf(why, why_len, "%s has bays a to %c", n->name, 'a' + KS_OAMS(n->k)->bays - 1);
         return false;
@@ -843,7 +1043,7 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
     {
         KsOamsBay *y = &KS_OAMS(n->k)->bay[b];
 
-        if (!strcmp(key + 5, "_tag")) {
+        if (!strcmp(rest + 1, "_tag")) {
             if (strcmp(eq, "unreadable") && strcmp(eq, "ok")) {
                 snprintf(why, why_len, "%s=unreadable or %s=ok", key, key);
                 return false;
@@ -851,8 +1051,8 @@ static bool cb_control(CbMux *m, const char *word, char *why, size_t why_len)
             if (y->tag) {
                 ks_oams_set_bay(n->k, b, y->present, !strcmp(eq, "unreadable") ? 2 : 1, NULL, y->percent);
             }
-        } else if (key[5]) {
-            snprintf(why, why_len, "\"%s\"? a bay is %.5s", key, key);
+        } else if (rest[1]) {
+            snprintf(why, why_len, "\"%s\"? a bay is %.*s", key, (int)(rest - key + 1), key);
             return false;
         } else if (!strcmp(eq, "out") || !strcmp(eq, "in")) {
             ks_oams_set_bay(n->k, b, !strcmp(eq, "in") && y->left_mm > 0, y->tag, NULL, y->percent);
@@ -1078,6 +1278,7 @@ enum { CB_STR_MANUFACTURER = 1, CB_STR_PRODUCT, CB_STR_SERIAL };
 struct CortexBridge {
     USBDevice dev;
     char *units, *manufacturer, *bays_file, *tap_file;           /* (its serial number: USB's own serial=) */
+    uint32_t split_tube, buf_tube;      /* mm: the splitter to Bambu's buffer, the buffer to the head */
     char *feed_link, *store_file;
     CbMux mux;
     QEMUTimer *timer;                   /* the bridge's own: the roster's repeats */
@@ -1438,24 +1639,6 @@ static char *cb_get_status(Object *obj, Error **errp)
     return g_string_free(j, false);
 }
 
-static bool cb_hex(const char *text, uint8_t *out, int n)
-{
-    int i;
-
-    if (strlen(text) != (size_t)n * 2) {
-        return false;
-    }
-    for (i = 0; i < n; i++) {
-        char two[3] = { text[2 * i], text[2 * i + 1], 0 };
-
-        if (!g_ascii_isxdigit(two[0]) || !g_ascii_isxdigit(two[1])) {
-            return false;
-        }
-        out[i] = strtoul(two, NULL, 16);
-    }
-    return true;
-}
-
 static void cb_realize(USBDevice *dev, Error **errp)
 {
     CortexBridge *s = SCRIBBLER_CORTEX_BRIDGE(dev);
@@ -1472,23 +1655,20 @@ static void cb_realize(USBDevice *dev, Error **errp)
     s->mux.send = cb_dev_send;
     s->mux.wake = cb_dev_wake;
     s->mux.note = cb_dev_note;
+    cb_tubes(&s->mux, s->split_tube, s->buf_tube);
     units = g_strsplit(s->units ? s->units : "", ":", -1);
     for (i = 0; units[i] && *units[i]; i++) {
-        g_auto(GStrv) f = g_strsplit(units[i], "/", -1);
-        uint8_t uid[CB_UID], identity[12];
+        char why[200];
 
         if (i >= CB_NODES) {
             error_setg(errp, "units: a Cortex Bridge takes up to %d AMS units", CB_NODES);
             return;
         }
-        if (g_strv_length(f) != 3 || !cb_hex(f[1], uid, CB_UID) || !cb_hex(f[2], identity, 12)) {
-            error_setg(errp, "units: MODEL/UID/IDENTITY:... (ams1, ams2 or ams_ht; 12 and 24 hexadecimal digits), not \"%s\"", units[i]);
+        if (!cb_unit_word(&s->mux, i, units[i], why, sizeof(why))) {
+            error_setg(errp, "units: %s", why);
             return;
         }
-        if (!cb_node_make(&s->mux, i, f[0], uid, identity)) {
-            error_setg(errp, "units: no AMS model \"%s\" (ams1, ams2 or ams_ht)", f[0]);
-            return;
-        }
+        s->mux.n = i + 1;
     }
     if (s->tap_file && *s->tap_file) {
         s->tap = fopen(s->tap_file, "a");
@@ -1540,6 +1720,8 @@ static void cb_unrealize(USBDevice *dev)
     int i;
 
     cb_tap(s, "# pulled out");
+    s->stored_at = 0;                   /* (how the units stand, kept for the next time it is plugged in) */
+    cb_store(s);
     timer_free(s->timer);
     timer_free(s->world_timer);
     for (i = 0; i < CB_NODES; i++) {
@@ -1562,6 +1744,8 @@ static const Property cb_properties[] = {
     DEFINE_PROP_STRING("tap", CortexBridge, tap_file),
     DEFINE_PROP_STRING("feed-link", CortexBridge, feed_link),
     DEFINE_PROP_STRING("store", CortexBridge, store_file),
+    DEFINE_PROP_UINT32("split-tube", CortexBridge, split_tube, 150),
+    DEFINE_PROP_UINT32("buffer-tube", CortexBridge, buf_tube, 450),
 };
 
 static void cb_class_init(ObjectClass *oc, const void *data)

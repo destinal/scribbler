@@ -1,0 +1,69 @@
+{
+  "schema": "kit",
+  "id": "openams/cortex-bridge",
+  "rev": 1,
+  "name": "OpenAMS with a Cortex Bridge",
+  "about": "Bambu Lab AMS units on a Klipper printer, as OpenAMS builds it: a Cortex Bridge in a USB socket of the printer's computer, Bambu's filament buffer on the bridge, up to four AMS units chained behind the buffer, a splitter where their tubes join, and a cutter lever on the tool head (OpenAMS cuts at every tool change). Adding it copies its parts into the machine: each is then an ordinary part to change or remove. printer.cfg is not changed: OpenAMS's installer, run on the printer, writes oams.cfg.",
+  "fits": ["generic-pi3b"],
+  "needs": {
+    "host": "raspberrypi/pi3b"
+  },
+  "parts": {
+    "cortex_bridge": {
+      "is": "adapter/cortex-bridge",
+      "on": "host.USB",
+      "label": "Cortex Bridge"
+    },
+    "ams_buffer": {
+      "is": "filament/ams-buffer",
+      "on": "cortex_bridge.BUFFER",
+      "label": "AMS filament buffer"
+    },
+    "ams_splitter": {
+      "is": "filament/ams-splitter",
+      "mount": {
+        "body": "frame"
+      },
+      "label": "Filament splitter"
+    },
+    "ams1": {
+      "is": "unit/bambu-ams-2-pro",
+      "on": "ams_buffer.AMS"
+    },
+    "cutter_lever": {
+      "is": "filament/struck-lever",
+      "mount": {
+        "body": "head"
+      },
+      "label": "Cutter lever",
+      "set": {
+        "struck_along": "-x",
+        "y": [180, 200],
+        "touch": 8,
+        "home": 3,
+        "end": 1
+      }
+    }
+  },
+  "params": {
+    "ams": {
+      "about": "the AMS units in the order they are chained, up to four: ams-1, ams-2-pro or ams-ht (none: the bridge alone)",
+      "default": "ams-2-pro",
+      "range": [0, 4],
+      "chain": "ams1",
+      "through": "OUT",
+      "types": {
+        "ams-1": "unit/bambu-ams-1",
+        "ams-2-pro": "unit/bambu-ams-2-pro",
+        "ams-ht": "unit/bambu-ams-ht"
+      }
+    }
+  },
+  "config": {
+    "note": "no configuration from scribbler: OpenAMS's installer writes oams.cfg; the cutter's place goes into its pre_cut, cut and post_cut variables"
+  },
+  "sources": [
+    "OpenAMS 3f6c849 (MIT): README, docs/guide/cortex-bridge-setup.md, docs/contracts/C1_firmware_host.md, cortex_bridge/relay.py and cortexd.py",
+    "the cutter lever's place on the generic printer: chosen (OpenAMS's sample cuts along -X at the left edge); set yours"
+  ]
+}

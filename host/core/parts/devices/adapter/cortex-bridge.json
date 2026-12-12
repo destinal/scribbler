@@ -1,0 +1,24 @@
+{
+  "schema": "device",
+  "id": "adapter/cortex-bridge",
+  "rev": 1,
+  "kind": "adapter",
+  "name": "Cortex Bridge (OpenAMS)",
+  "about": "OpenAMS's bridge between the printer's computer and Bambu Lab AMS units: a USB serial device (1a86:fe11, CDC-ACM: /dev/ttyACM0 on Linux) that carries up to four AMS units' Klipper links to OpenAMS's relay, which names each /dev/oams/<uid>. Bambu's filament buffer plugs into its BUFFER port, the first AMS into the buffer, each further AMS into the one before. It presents itself as OpenAMS's lab firmware (manufacturer \"OpenAMS\"): no firmware updates, no authenticity check. It runs as scribbler's model only (the emulator's scribbler-cortex-bridge); its own firmware is not emulated. OpenAMS's installer, run on the printer, finds it and writes oams.cfg.",
+  "netlist": {
+    "rule": "cortex-bridge",
+    "plugs": "usb",
+    "hot_plug": true,
+    "ports": {
+      "BUFFER": {
+        "type": "ams-buffer",
+        "about": "the 4-pin cable to Bambu's AMS filament buffer"
+      }
+    }
+  },
+  "sources": [
+    "OpenAMS 3f6c849 (MIT): README, docs/guide/cortex-bridge-setup.md, docs/contracts/C1_firmware_host.md, cortex_bridge/relay.py and cortexd.py",
+    "cortex_bridge/updater.py and install_helpers/cortex-bridge.sh (the USB identity)",
+    "qemu/hw/arm/cortex_bridge.c.inc"
+  ]
+}

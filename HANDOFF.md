@@ -16328,3 +16328,44 @@ without speed terms; live DRV_STATUS about 0.2 %.
 
 Commits: a273e50 (sim v0.14), 2260cef (OTG hold), c567c4b (model + DRV_STATUS), 5a2d07c (proof, no cost unless
 planted), and this section.
+
+## OpenAMS, stage 5: the bridge and its AMS units are parts of the hardware file (2026-12-12, job openams3)
+
+- **Library:** `adapter/cortex-bridge` (rule "cortex-bridge", plugs usb, port BUFFER of type "ams-buffer"),
+  `filament/ams-buffer` (port AMS of type "ams", `tube` 450), `filament/ams-splitter` (mounted on the frame, `tube` 150),
+  `unit/bambu-ams-1|-2-pro|-ht` (rule "ams", plugs "ams", port OUT, `serial`, `tube` 1000; top-level params family and
+  bays). Kit `openams/cortex-bridge` (fits generic-pi3b, needs the pi3b host board): its `ams=` parameter is a kit param
+  of a new kind, `chain` (+ `through`, `types`): one part per word, each plugged into the one before. Kits now fit a
+  drafted file by its `draft.model`. The part types are `unit/bambu-...`, not the mock-up's `bambu/...`: a device's
+  first path segment is its kind.
+- **host/core/src/openams.rs** reads the hardware file (`fitted`): the chain is followed from the bridge's buffer
+  through the AMS ports. Each AMS's serial is written into its part when it is added (`with_serials`, from add-kit and
+  `hw add`); uid and ams_identity follow from it, so renames and re-plugging keep /dev/oams/<uid>. The spools are the
+  person's, in machine.json `"openams": {"bays": {...}}` (the kit's spools where unset). Bridge rules are not lowered
+  into printer.json (describe-all unchanged); `chain_issues` refuses a second bridge, a fifth AMS, two cables on one
+  port and an AMS not named ams<N> when the file is read.
+- **Hot plug:** `edit::write` calls `openams::sync` on a running printer: the bridge is device_add/device_del'd, AMS
+  units at the end of the chain go in and out with the bridge's new control words `plug=MODEL/UID/IDENTITY/NAME/TUBE`
+  and `unplug=NAME` (only the last; refused while its filament is out of it). The roster changes and OpenAMS's relay
+  makes the port; on unplug the relay keeps the port and shows the unit offline (its own behaviour). A bridge
+  plugged into a printer started without one has no head coupling until the next start (said).
+- **Bridge (C):** units= takes NAME and TUBE, `split-tube=`/`buffer-tube=`, control words find a unit by its name, the
+  store is written when the device is unplugged. `bridge_usb=out|in` is the host's device_del/device_add.
+- **Also:** `scribbler ams ID`, `"ams"` in `status`, the config check accepts `[mcu NAME] serial: /dev/oams/<uid>` of
+  an AMS part (was "NO START"), `hw ID remove` refuses a part another is plugged into, a lone struck lever or another
+  kit's is no longer described as the K1 CFS kit (and no longer sets cfs_kit), Bambu codes in control words upper case.
+- **Proven on oams3** (fresh generic-pi3b, MainsailOS 3.0.2, Octopus emulated, outside off, fast heating): kit added
+  from the CLI before the first start; OpenAMS's installer (from a local copy, `--no-spoolman --no-taglib-download
+  --skip-gco-routines`, a temporary sudoers drop-in for pi, removed after) found "7c8aca6a609f AMS 2 Pro, 4 bays";
+  OAMSM_SELFTEST clean; calibration 1633 mm (1862 clicks); T0, T1, T2, T3 each cut, unloaded and loaded. Stage 4
+  leftovers: an unreadable tag (OpenAMS drops the bay's tag; the bridge reports state 5); a clog past the buffer is
+  taken by OpenAMS for an early arrival ("reached the toolhead after 1168 mm ... ptfe_length: 1633 mm") - its own
+  logic; bridge_usb=out: Klipper shuts down "Lost communication with MCU 'ams2'", =in: the relay reconnects and
+  FIRMWARE_RESTART brings Klipper back ready with the filament still loaded.
+- **Seen twice now (openams1, openams3):** on a first start, unpacking the OpenAMS tarball through adb with a flood of
+  tar's "time stamp in the future" warnings, the guest stopped answering on the network (adb, Mainsail) while CPU 0
+  went on running the kernel (cores 1 to 3 were at the boot stub's spin loop, PC 0x310; not compared with a healthy
+  start). A stop and start cured it; unpacking quietly in
+  the background (`tar --warning=no-timestamp ... >/dev/null`) did not trigger it. Cause not found.
+- **Open (stage 6+):** the Hardware page and the Filament units view; a GUI kit question for `chain` params (the Add
+  sheet knows `boxes`); the order of a running chain changes only at the next start.

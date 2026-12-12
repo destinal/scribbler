@@ -1,0 +1,31 @@
+{
+  "schema": "device",
+  "id": "filament/ams-buffer",
+  "rev": 1,
+  "kind": "filament",
+  "name": "Bambu Lab AMS filament buffer",
+  "about": "Bambu's buffer in the tube to the tool head, with the stronger spring that comes with a Cortex Bridge: its slider's position goes to the bridge (BUFFER port), which gives it to every AMS as the reading OpenAMS loads and follows by. The first AMS plugs into its 6-pin AMS port. Not on the printer's pins at all, as on the real machine.",
+  "netlist": {
+    "rule": "ams-buffer",
+    "plugs": "ams-buffer",
+    "ports": {
+      "AMS": {
+        "type": "ams",
+        "about": "the 6-pin cable to the first AMS of the chain"
+      }
+    },
+    "params": {
+      "tube": {
+        "default": 450,
+        "unit": "mm",
+        "range": [50, 3000],
+        "about": "the tube from the buffer to the tool head (chosen; measure yours)"
+      }
+    }
+  },
+  "sources": [
+    "OpenAMS 3f6c849 (MIT): README, docs/guide/cortex-bridge-setup.md, docs/contracts/C1_firmware_host.md, cortex_bridge/relay.py and cortexd.py",
+    "chosen: the tube's length, the buffer's travel (20 mm) and rest (half way)",
+    "qemu/hw/arm/cortex_bridge.c.inc"
+  ]
+}

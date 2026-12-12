@@ -1,0 +1,41 @@
+{
+  "schema": "device",
+  "id": "unit/bambu-ams-2-pro",
+  "rev": 1,
+  "kind": "unit",
+  "name": "Bambu Lab AMS 2 Pro",
+  "about": "Bambu Lab's AMS 2 Pro: four bays and a dryer (30 to 65 C, turning the spools; it refuses to dry while a filament is loaded). Behind a Cortex Bridge it is a Klipper MCU of its own to OpenAMS. Simulated only (Bambu's firmware is not run).",
+  "netlist": {
+    "rule": "ams",
+    "plugs": "ams",
+    "hot_plug": true,
+    "ports": {
+      "OUT": {
+        "type": "ams",
+        "about": "the 6-pin cable on to the next AMS of the chain"
+      }
+    },
+    "params": {
+      "serial": {
+        "default": "",
+        "about": "its serial number, which the bridge makes its uid (/dev/oams/<uid>) from: written when it is added; empty: made from the part's name"
+      },
+      "tube": {
+        "default": 1000,
+        "unit": "mm",
+        "range": [10, 10000],
+        "about": "the tube from it to the splitter (chosen; measure yours)"
+      }
+    }
+  },
+  "params": {
+    "family": "ams2",
+    "bays": 4,
+    "dryer": "30-65 C"
+  },
+  "sources": [
+    "OpenAMS 3f6c849 (MIT): README, docs/guide/cortex-bridge-setup.md, docs/contracts/C1_firmware_host.md, cortex_bridge/relay.py and cortexd.py",
+    "OpenAMS's README and ARCHITECTURE.md 1 (the models, their bays)",
+    "qemu/hw/arm/klipper_sim_oams.c.inc (the model: a simulated chip of the family oams)"
+  ]
+}

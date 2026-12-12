@@ -627,6 +627,20 @@ our own, built from C1. What the model does and what was chosen:
   withholds the heat. A dry outlives a Klipper restart and a restart of the printer.
 - **Kept over a restart:** where each filament is (also a run-out end in the tube), what is left on
   each spool, the buffer, the air and a dry in progress (the machine's `openams-state.txt`).
+- **Parts of the hardware file:** the bridge, Bambu's buffer, the splitter and each AMS are parts
+  (`hw ID add-kit openams/cortex-bridge`), the chain is their cables (the buffer's AMS port, then
+  each AMS's OUT port), and the tube lengths are theirs to set. Each AMS's serial number is made up
+  in the shape of the model's and written into its part when it is added; its uid (/dev/oams/<uid>)
+  follows from it, so re-plugging or renaming keeps oams.cfg working.
+- **Plugged in while the printer runs:** the bridge itself, and AMS units added to or taken from the
+  end of the chain, as on a real printer (the roster changes, OpenAMS's relay makes or drops the
+  port). A unit whose filament is out of it, towards the head, is not taken away live (unload it
+  first). A new order of the chain, and changed tube lengths, take effect at the next start.
+- **The cutter lever's place** on the generic printer is a guess (struck along -X at the left edge,
+  Y 180 to 200); set the real one, and give OpenAMS the same numbers in oams.cfg.
+- **Not offered** on printers whose kernel has no CDC-ACM driver (the T113 printers), or whose system
+  has no systemd for OpenAMS's relay (the K1 family, the U1, the Creator 5): refused with that
+  reason. Only the generic Raspberry Pi 3 printer for now.
 
 ### The filament path from an attached box
 

@@ -83,6 +83,22 @@ static inline void fp_add(FpPaths *p, FpFil *f, int unit)
     }
 }
 
+/* a unit's filament taken away with its unit (an AMS unplugged from the chain) */
+static inline void fp_remove(FpPaths *p, FpFil *f)
+{
+    int i, j;
+
+    for (i = 0; i < p->nfil; i++) {
+        if (p->fil[i] == f) {
+            for (j = i; j + 1 < p->nfil; j++) {
+                p->fil[j] = p->fil[j + 1];
+            }
+            p->nfil--;
+            return;
+        }
+    }
+}
+
 /* from the hub to the head's switch */
 static inline double fp_tube(const FpPaths *p, const FpFil *f)
 {

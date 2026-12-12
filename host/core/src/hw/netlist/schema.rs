@@ -689,6 +689,13 @@ pub fn kit() -> Value {
                             ("default", anything(), ""),
                             ("range", numbers(2), ""),
                             ("repeats", text(), "The part added once for each."),
+                            (
+                                "chain",
+                                text(),
+                                "The part added once for each value of a list (\"ams-2-pro,ams-ht\"), each plugged into the one before.",
+                            ),
+                            ("through", text(), "For a chain: the port of each part the next one plugs into."),
+                            ("types", map("Open map: a value of the list -> the part type it adds.", text()), "For a chain: the types."),
                         ],
                         &[],
                     ),

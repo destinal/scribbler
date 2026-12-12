@@ -1,0 +1,23 @@
+{
+  "schema": "device",
+  "id": "filament/ams-splitter",
+  "rev": 1,
+  "kind": "filament",
+  "name": "Filament splitter (PTFE, several inlets to one outlet)",
+  "about": "Where the AMS units' tubes join, fixed to the frame: one inlet per AMS, one outlet to Bambu's buffer. Only one filament can be past it at a time; a second stops there until the first is pulled back.",
+  "netlist": {
+    "rule": "ams-splitter",
+    "params": {
+      "tube": {
+        "default": 150,
+        "unit": "mm",
+        "range": [10, 3000],
+        "about": "the tube from its outlet to the buffer (chosen; measure yours)"
+      }
+    }
+  },
+  "sources": [
+    "OpenAMS 3f6c849 (MIT): docs/guide/cortex-bridge-setup.md (the splitter, the buffer)",
+    "chosen: the tube's length"
+  ]
+}

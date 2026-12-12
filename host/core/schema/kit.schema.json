@@ -116,6 +116,21 @@
           "repeats": {
             "type": "string",
             "description": "The part added once for each."
+          },
+          "chain": {
+            "type": "string",
+            "description": "The part added once for each value of a list (\"ams-2-pro,ams-ht\"), each plugged into the one before."
+          },
+          "through": {
+            "type": "string",
+            "description": "For a chain: the port of each part the next one plugs into."
+          },
+          "types": {
+            "type": "object",
+            "description": "For a chain: the types.",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false

@@ -889,6 +889,57 @@ static void test_dryer(void)
     CHECK(cb_control(&M, "buffer=ok", why, sizeof(why)) && !pro->buffer_stuck);
 }
 
+/* units plugged in and out of a running bridge, named as scribbler names them, with their own tubes */
+static void test_plug(void)
+{
+    char why[200];
+    int64_t now;
+
+    t_new(1);
+    cb_dtr(&M, true, 1000);
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    T_credits[0] = 4;
+    now = t_configure(10000);
+    CHECK(T_roster[4] == 1);
+    T_rosters = 0;
+    /* a second AMS at the end of the chain: a new roster with both, its own name and tube */
+    CHECK(cb_control(&M, "plug=ams_ht/3f09d2c41702/0102030405060708090a0b0c/ams7/1200", why, sizeof(why)));
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    CHECK(M.n == 2 && T_rosters == 1 && T_roster[4] == 2 && !memcmp(T_roster + 12, T_UID[1], 6) && T_roster[18] == 1);
+    CHECK(!strcmp(M.node[1].name, "ams7") && fabs(M.node[1].tube - 1200) < 1e-9);
+    CHECK(fabs(KS_OAMS(M.node[1].k)->fil.tube - (1200 + CB_SPLIT_TUBE + CB_BUF_TUBE)) < 1e-9);
+    CHECK(T_wake[1] != INT64_MAX);
+    /* its words by its name; the number of its place means nothing */
+    CHECK(cb_control(&M, "ams7a=petg/00AE42/100", why, sizeof(why)));
+    CHECK(KS_OAMS(M.node[1].k)->bay[0].present);
+    CHECK(!cb_control(&M, "ams2a=pla", why, sizeof(why)) && strstr(why, "ams1, ams7"));
+    /* refused: the same uid or name again, a bad name, a fifth unit */
+    CHECK(!cb_control(&M, "plug=ams1/3f09d2c41702/0102030405060708090a0b0c/ams3", why, sizeof(why)));
+    CHECK(!cb_control(&M, "plug=ams1/3f09d2c41703/0102030405060708090a0b0c/ams7", why, sizeof(why)));
+    CHECK(!cb_control(&M, "plug=ams1/3f09d2c41703/0102030405060708090a0b0c/left", why, sizeof(why)) && strstr(why, "ams and a number"));
+    CHECK(!cb_control(&M, "plug=ams1/3f09d2c417/0102030405060708090a0b0c", why, sizeof(why)));
+    CHECK(cb_control(&M, "plug=ams1/3f09d2c41703/0102030405060708090a0b0c", why, sizeof(why)) && !strcmp(M.node[2].name, "ams3"));
+    CHECK(cb_control(&M, "plug=ams1/3f09d2c41704/0102030405060708090a0b0c", why, sizeof(why)) && M.n == 4);
+    CHECK(!cb_control(&M, "plug=ams1/3f09d2c41705/0102030405060708090a0b0c", why, sizeof(why)) && strstr(why, "up to 4"));
+    /* behind a pulled cable, a new unit is cut off too */
+    CHECK(cb_control(&M, "unplug=ams4", why, sizeof(why)) && M.n == 3);
+    CHECK(cb_control(&M, "ams3=off", why, sizeof(why)));
+    CHECK(cb_control(&M, "plug=ams1/3f09d2c41704/0102030405060708090a0b0c/ams4", why, sizeof(why)) && !M.node[3].powered);
+    CHECK(cb_control(&M, "ams3=on", why, sizeof(why)) && M.node[3].powered);
+    /* only the last can go, and the roster says so */
+    CHECK(!cb_control(&M, "unplug=ams7", why, sizeof(why)) && strstr(why, "not the last"));
+    CHECK(!cb_control(&M, "unplug=ams9", why, sizeof(why)));
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    T_rosters = 0;
+    CHECK(cb_control(&M, "unplug=ams4", why, sizeof(why)) && cb_control(&M, "unplug=ams3", why, sizeof(why)) && M.n == 2);
+    t_drain(0, -1, NULL, 0, NULL, NULL);
+    CHECK(T_rosters == 2 && T_roster[4] == 2 && M.fp.nfil == 2);
+    /* the tubes after the splitter: every unit's way to the head */
+    cb_tubes(&M, 100, 300);
+    CHECK(fabs(KS_OAMS(M.node[1].k)->fil.tube - 1600) < 1e-9 && fabs(M.fp.xbuf_at - 300) < 1e-9 && fabs(M.fp.joint - 400) < 1e-9);
+    (void)now;
+}
+
 int main(void)
 {
     test_roster();
@@ -900,6 +951,7 @@ int main(void)
     test_tags();
     test_path();
     test_dryer();
+    test_plug();
     printf("cortex bridge: %d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;
 }

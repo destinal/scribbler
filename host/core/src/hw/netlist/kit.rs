@@ -87,7 +87,24 @@ pub fn description(m: &Machine) -> Option<Value> {
     if !regions.is_empty() {
         head.insert("regions".into(), Value::Array(regions));
     }
-    let mut k = json!({"id": "k1-cfs-kit", "name": name, "head": head});
+    // a lever of another kit (OpenAMS's), or one alone on a printer with nothing else of the K1 kit: not the K1 kit
+    let lever_kit = lever.and_then(|l| l.raw["kit"].as_str()).filter(|k| *k != "creality/k1-cfs-kit");
+    let alone = lever.is_some_and(|l| l.raw["kit"].is_null())
+        && cable.is_none()
+        && !head.contains_key("regions")
+        && !m.parts.iter().any(|p| p.rule == "cut-switch");
+    let id = match (lever_kit, alone) {
+        (Some(other), _) => {
+            name = library::get("kits", other).and_then(|k| k["name"].as_str()).unwrap_or(other).to_string();
+            other.rsplit('/').next().unwrap_or(other).to_string()
+        }
+        (None, true) => {
+            name = "Cutter lever".to_string();
+            "cutter-lever".to_string()
+        }
+        _ => "k1-cfs-kit".to_string(),
+    };
+    let mut k = json!({"id": id, "name": name, "head": head});
     if let Some(c) = cable {
         k["devices"] = json!([{"bus": "usb-host", "type": if par(c, "chip") == "ch340" { "ch341" } else { "?" }, "port": c.raw["on"]}]);
         // the boxes' figures: the first box's (a box type's own where none is plugged in)
@@ -144,7 +161,7 @@ pub fn settings_of(f: &Fitted, s: &mut Value) {
     for k in SETTINGS {
         o.remove(k);
     }
-    if f.kit.is_some() {
+    if f.kit.as_ref().is_some_and(|k| k["id"] == "k1-cfs-kit") {
         o.insert("cfs_kit".into(), json!("on"));
         o.insert("cfs".into(), json!(f.boxes));
         if f.boxes > 0 && f.emulation != "model" {
@@ -238,12 +255,17 @@ fn kit(id: &str) -> anyhow::Result<&'static Value> {
     })
 }
 
-/// The models a hardware file is the machine of (its template's "fits").
+/// The models a hardware file is the machine of (its template's "fits"; a file drafted from a printer.cfg: the model
+/// it was drafted for).
 fn models_of(file: &Value) -> Vec<String> {
     let from = file["from"].as_str().unwrap_or("");
-    library::get("printers", from)
+    let mut models: Vec<String> = library::get("printers", from)
         .map(|t| t["fits"].as_array().into_iter().flatten().filter_map(|f| f["model"].as_str().map(str::to_string)).collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(m) = file["draft"]["model"].as_str().filter(|_| models.is_empty()) {
+        models.push(m.to_string());
+    }
+    models
 }
 
 /// A reference of the kit's ("toolhead.FILAMENT", "cfs_cable.RS485") in the machine's words: roles to boards, the
@@ -290,6 +312,7 @@ pub fn apply(text: &str, kit_id: &str, defs: &Defs, args: &[(String, String)]) -
     for (key, _) in args {
         let known = key == "as"
             || key == "boxes"
+            || k["params"].get(key).is_some()
             || k["needs"].get(key).is_some()
             || key.split_once('.').is_some_and(|(p, _)| k["parts"].get(p).is_some());
         if !known {
@@ -330,6 +353,32 @@ pub fn apply(text: &str, kit_id: &str, defs: &Defs, args: &[(String, String)]) -
     let mut list: Vec<(String, String, Value)> = Vec::new(); // (name in the kit, name in the machine, the part)
     for (name, p) in k["parts"].as_object().into_iter().flatten() {
         let repeats = k["params"].as_object().into_iter().flatten().find(|(_, d)| d["repeats"] == json!(name));
+        // a chain (OpenAMS's AMS units): one part for each value of the list, each plugged into the one before
+        if let Some((param, d)) = k["params"].as_object().into_iter().flatten().find(|(_, d)| d["chain"] == json!(name)) {
+            let given = arg(param).unwrap_or_else(|| d["default"].as_str().unwrap_or("").to_string());
+            let words: Vec<&str> = given.split(',').map(str::trim).filter(|w| !w.is_empty() && *w != "none").collect();
+            let hi = d["range"][1].as_u64().unwrap_or(4) as usize;
+            if words.len() > hi {
+                anyhow::bail!("Nothing was changed: {param}= takes up to {hi} ({} were asked for)", words.len());
+            }
+            let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+            let mut before: Option<String> = None;
+            for (i, w) in words.iter().enumerate() {
+                let Some(is) = d["types"][*w].as_str() else {
+                    let types: Vec<String> = d["types"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+                    anyhow::bail!("{param}=: \"{w}\"? one of {}", types.join(", "));
+                };
+                let mut q = p.clone();
+                q["is"] = json!(is);
+                if let (Some(b), Some(port)) = (&before, d["through"].as_str()) {
+                    q["on"] = json!(format!("{b}.{port}"));
+                }
+                let made = format!("{prefix}{stem}{}", i + 1);
+                before = Some(made.clone());
+                list.push((name.clone(), made, q));
+            }
+            continue;
+        }
         match repeats {
             Some((param, d)) => {
                 let n: i64 = arg(param)
@@ -519,15 +568,26 @@ pub fn add_kit(m: &crate::machine::Machine, kit_id: &str, args: &[(String, Strin
             }
         }
     }
+    // OpenAMS's: only on a printer it can go on, one bridge, up to four AMS
+    if kit_id == crate::openams::KIT {
+        crate::openams::before_kit(m, args)?;
+    }
     let base = if dry_run { old.clone() } else { edit::file(m)? };
-    let (text, mut lines) = apply(&base, kit_id, &super::defs_of(&m.dir), args)?;
+    let defs = super::defs_of(&m.dir);
+    let (text, mut lines) = apply(&base, kit_id, &defs, args)?;
+    // (each AMS its serial number, from the printer and its name)
+    let text = crate::openams::with_serials(&m.id, &text, &defs)?;
     said.append(&mut lines);
     if dry_run {
         super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &text).map_err(|e| anyhow::anyhow!("would NOT be added - {e:#}"))?;
         said.push("dry run: nothing written".to_string());
         return Ok(said);
     }
-    edit::write(m, &base, &text, said)
+    let mut said = edit::write(m, &base, &text, said)?;
+    if kit_id == crate::openams::KIT {
+        said.extend(crate::openams::after_add(m, true));
+    }
+    Ok(said)
 }
 
 /// The kits a printer on its hardware file can take, for the Hardware page's Add: [{id, name, about, fits (this

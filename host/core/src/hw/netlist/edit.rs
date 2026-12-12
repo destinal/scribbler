@@ -52,8 +52,19 @@ pub(super) fn write(m: &Machine, old: &str, new: &str, mut said: Vec<String>) ->
     if !l.issues.iter().any(|i| i.strict) {
         super::hold_strict(&m.dir);
     }
-    said.push(if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0}); `scribbler hw {0} undo` takes it back", m.id) }
-              else { format!("from the printer's next start; `scribbler hw {} undo` takes it back", m.id) });
+    // OpenAMS's bridge and the AMS at the end of its chain: plugged in or out of the running printer now
+    let live = if m.running() { crate::openams::sync(m, old, new) } else { None };
+    match live {
+        Some((lines, true)) => {
+            said.extend(lines);
+            said.push(format!("`scribbler hw {} undo` takes it back (at the printer's next start)", m.id));
+        }
+        _ => {
+            said.push(if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0}); `scribbler hw {0} undo` takes it back", m.id) }
+                      else { format!("from the printer's next start; `scribbler hw {} undo` takes it back", m.id) });
+            said.extend(live.map(|(l, _)| l).unwrap_or_default());
+        }
+    }
     if let Ok(report) = lint::of_printer(m, false) {
         said.push(report.line(&m.id));
     }
@@ -192,9 +203,34 @@ pub fn plug(m: &Machine, name: &str, to: &str) -> anyhow::Result<Vec<String>> {
 /// `hw ID add NAME = TYPE on WHERE [key=value ...]`: a part in the one-line form, written as a
 /// line of its own after the last part.
 pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
-    const HOW: &str = "hw ID add NAME = TYPE on WHERE [key=value ...]   such as: add case_fan = fan/fan on main.mcu.PA8 cfg=\"fan_generic case\"   (`scribbler parts devices` lists the types; WHERE: board.CONNECTOR, board.chip.PIN, or signal=pin,signal=pin)";
     let old = file(m)?;
     let defs = defs_of(&m.dir);
+    // the short forms of OpenAMS's parts (`hw ID add ams-2-pro`): the long ones they stand for
+    let forms: Vec<Vec<String>> = match crate::openams::short_add(m, words) {
+        Some(parts) => parts?,
+        None => vec![words.to_vec()],
+    };
+    let mut text = old.clone();
+    let mut said = Vec::new();
+    for w in &forms {
+        let (t, line) = add_text(&text, &defs, w)?;
+        text = t;
+        said.push(line);
+    }
+    // (an AMS its serial number, from the printer and its name)
+    let text = crate::openams::with_serials(&m.id, &text, &defs)?;
+    let mut said = write(m, &old, &text, said)?;
+    for w in &forms {
+        if let Some(l) = w.first().and_then(|name| crate::openams::added_line(m, name.split('=').next().unwrap_or("").trim())) {
+            said.push(l);
+        }
+    }
+    Ok(said)
+}
+
+/// One part added to a file's text in the one-line form: (the new text, what was added).
+fn add_text(old: &str, defs: &Defs, words: &[String]) -> anyhow::Result<(String, String)> {
+    const HOW: &str = "hw ID add NAME = TYPE on WHERE [key=value ...]   such as: add case_fan = fan/fan on main.mcu.PA8 cfg=\"fan_generic case\"   (`scribbler parts devices` lists the types; WHERE: board.CONNECTOR, board.chip.PIN, or signal=pin,signal=pin)";
     // NAME = TYPE, NAME=TYPE, NAME =TYPE ...
     let joined = words.join(" ");
     let (name, rest) = joined.split_once('=').ok_or_else(|| anyhow::anyhow!("{HOW}"))?;
@@ -213,9 +249,9 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
         }
         Some(rest.next().ok_or_else(|| anyhow::anyhow!("{HOW}"))?)
     };
-    let doc = parsed(&old)?;
+    let doc = parsed(old)?;
     if doc.value["parts"].get(name).is_some() {
-        anyhow::bail!("the hardware file has a part \"{name}\" already (`scribbler hw {} set {name} ...` changes it)", m.id);
+        anyhow::bail!("the hardware file has a part \"{name}\" already (`scribbler hw ID set {name} ...` changes it)");
     }
     if defs.get("devices", is).is_none() {
         let all: Vec<String> =
@@ -258,7 +294,7 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
         }
     }
     for (k, v) in &pairs {
-        let (sub, value) = placed(&defs, is, k, v.trim_matches('"'))?;
+        let (sub, value) = placed(defs, is, k, v.trim_matches('"'))?;
         match sub.split_once('.') {
             Some(("set", param)) => {
                 set.insert(param.to_string(), value);
@@ -275,17 +311,17 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
     if !set.is_empty() {
         p.insert("set".into(), Value::Object(set));
     }
-    let text = jsonc::add_member(&old, &format!("parts.{name}"), &Value::Object(p)).map_err(at)?;
+    let text = jsonc::add_member(old, &format!("parts.{name}"), &Value::Object(p)).map_err(at)?;
     let line = parsed(&text)
         .ok()
         .and_then(|d| d.line(&format!("parts.{name}")))
         .map(|l| format!("   ({}:{l})", crate::hw::FILE))
         .unwrap_or_default();
-    let form = super::read_text(&text, &defs)
+    let form = super::read_text(&text, defs)
         .ok()
         .and_then(|(mm, _)| mm.part(name).map(lint::part_form))
         .unwrap_or_else(|| format!("{name} = {is}{}", on.map(|o| format!(" on {o}")).unwrap_or_default()));
-    write(m, &old, &text, vec![format!("added: {form}{line}")])
+    Ok((text, format!("added: {form}{line}")))
 }
 
 /// A part of another type in the same place (`hw ID replace PART TYPE [key=value ...]`): what the part says
@@ -418,6 +454,16 @@ pub fn remove(m: &Machine, name: &str) -> anyhow::Result<Vec<String>> {
     let old = file(m)?;
     let doc = parsed(&old)?;
     let p = part(&doc, name)?;
+    // a part with another plugged into it (a box on a cable, an AMS behind another): that one first
+    if let Some((other, on)) = doc.value["parts"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find_map(|(o, q)| q["on"].as_str().filter(|on| on.split('.').next() == Some(name)).map(|on| (o.clone(), on.to_string())))
+        .filter(|_| doc.value["boards"].get(name).is_none())
+    {
+        anyhow::bail!("Nothing was changed: {other} is plugged into {on}. Re-plug or remove {other} first.");
+    }
     let was = format!(
         "{name} = {} on {}",
         p["is"].as_str().unwrap_or("?"),

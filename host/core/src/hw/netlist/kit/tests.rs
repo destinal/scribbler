@@ -386,3 +386,74 @@ fn the_hardware_page_sees_a_kits_tags_a_hand_edit_and_a_board_correction_to_take
     assert_eq!(u["available"], true);
     assert!(u["plain"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("USB and Wi-Fi:")), "{u}");
 }
+
+/// A generic Raspberry Pi 3 printer's file with an Octopus, drafted from its printer.cfg (no template: its model is the
+/// draft's).
+fn pi3b() -> String {
+    data("hw", "generic-pi3b-octopus.json")
+}
+
+#[test]
+fn openams_kit_chains_the_ams_units_it_is_given() {
+    let defs = Defs::library();
+    let (t, said) = apply(&pi3b(), crate::openams::KIT, &defs, &args(&["ams=ams-2-pro,ams-ht,ams-1"])).unwrap();
+    let doc = jsonc::parse(&t).unwrap().value;
+    assert_eq!(doc["parts"]["cortex_bridge"]["on"], "host.USB", "{t}");
+    assert_eq!(doc["parts"]["ams_buffer"]["on"], "cortex_bridge.BUFFER");
+    assert_eq!(doc["parts"]["ams1"]["on"], "ams_buffer.AMS");
+    assert_eq!((&doc["parts"]["ams2"]["is"], &doc["parts"]["ams2"]["on"]), (&json!("unit/bambu-ams-ht"), &json!("ams1.OUT")));
+    assert_eq!((&doc["parts"]["ams3"]["is"], &doc["parts"]["ams3"]["on"]), (&json!("unit/bambu-ams-1"), &json!("ams2.OUT")));
+    assert!(said.iter().any(|l| l.starts_with("added: ams3 = unit/bambu-ams-1 on ams2.OUT")), "{said:?}");
+    let f = crate::openams::fitted_in(doc["parts"].as_object().unwrap(), &defs, "pi").unwrap();
+    assert_eq!(f.units.iter().map(|u| u.family).collect::<Vec<_>>(), ["ams2", "ams_ht", "ams1"]);
+    // the serials written: each unit its own uid
+    let t = crate::openams::with_serials("pi", &t, &defs).unwrap();
+    let doc = jsonc::parse(&t).unwrap().value;
+    assert!(doc["parts"]["ams2"]["set"]["serial"].as_str().unwrap().starts_with("19C06A"));
+    // the default: one AMS 2 Pro; none: the bridge alone
+    let (t, _) = apply(&pi3b(), crate::openams::KIT, &defs, &[]).unwrap();
+    assert!(t.contains("unit/bambu-ams-2-pro") && !t.contains("\"ams2\""));
+    let (t, _) = apply(&pi3b(), crate::openams::KIT, &defs, &args(&["ams=none"])).unwrap();
+    assert!(!t.contains("unit/bambu-ams") && t.contains("adapter/cortex-bridge"));
+    // refused: five, a model there is none of, another printer
+    let e = apply(&pi3b(), crate::openams::KIT, &defs, &args(&["ams=ams-1,ams-1,ams-1,ams-1,ams-1"])).unwrap_err();
+    assert!(format!("{e:#}").contains("up to 4 (5 were asked for)"), "{e:#}");
+    let e = apply(&pi3b(), crate::openams::KIT, &defs, &args(&["ams=ams-3"])).unwrap_err();
+    assert!(format!("{e:#}").contains("one of ams-1, ams-2-pro, ams-ht"), "{e:#}");
+    assert!(apply(&text_of(K1C, "k1c"), crate::openams::KIT, &defs, &[]).is_err());
+}
+
+#[test]
+fn a_chain_of_more_than_four_or_two_on_one_port_is_refused_when_read() {
+    let defs = Defs::library();
+    let (mut t, _) = apply(&pi3b(), crate::openams::KIT, &defs, &args(&["ams=ams-1,ams-1,ams-1,ams-1"])).unwrap();
+    t = jsonc::add_member(&t, "parts.ams5", &json!({"is": "unit/bambu-ams-1", "on": "ams4.OUT"})).unwrap();
+    let (m, _) = read_text(&t, &defs).unwrap_or_else(|e| panic!("{e:#}"));
+    let issues = crate::openams::chain_issues(&m);
+    assert!(issues.iter().any(|i| i.contains("parts.ams5: a fifth AMS behind cortex_bridge")), "{issues:?}");
+    t = jsonc::set(&t, "parts.ams5.on", &json!("ams3.OUT")).unwrap();
+    let (m, _) = read_text(&t, &defs).unwrap();
+    let issues = crate::openams::chain_issues(&m);
+    assert!(issues.iter().any(|i| i.contains("ams3.OUT has ams4 plugged in already")), "{issues:?}");
+    // an AMS's name is its words' beginning
+    let (t, _) = apply(&pi3b(), crate::openams::KIT, &defs, &[]).unwrap();
+    let t = t.replace("\"ams1\"", "\"left\"").replace("ams1.", "left.");
+    let (m, _) = read_text(&t, &defs).unwrap();
+    assert!(crate::openams::chain_issues(&m).iter().any(|i| i.contains("an AMS's name is ams and a number")));
+}
+
+#[test]
+fn a_lever_of_another_kit_or_alone_is_not_the_k1_kit() {
+    let defs = Defs::library();
+    let (t, _) = apply(&pi3b(), crate::openams::KIT, &defs, &[]).unwrap();
+    let (m, _) = read_text(&t, &defs).unwrap();
+    let k = description(&m).unwrap();
+    assert_eq!((&k["id"], &k["name"]), (&json!("cortex-bridge"), &json!("OpenAMS with a Cortex Bridge")));
+    let mut s = json!({});
+    settings_of(&Fitted { kit: Some(k), boxes: 0, emulation: "model" }, &mut s);
+    assert!(s.get("cfs_kit").is_none(), "{s}");
+    let alone =
+        jsonc::add_member(&pi3b(), "parts.cutter_lever", &json!({"is": "filament/struck-lever", "set": {"struck_along": "-x"}})).unwrap();
+    let (m, _) = read_text(&alone, &defs).unwrap();
+    assert_eq!(description(&m).unwrap()["id"], "cutter-lever");
+}

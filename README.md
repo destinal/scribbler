@@ -602,6 +602,43 @@ the program on the printer that speaks to the box is yours.
   device the printer's Linux made of each adapter. An attached box's slots and spools are in
   "At the printer", like a built-in box's.
 
+### OpenAMS: Bambu Lab AMS units on a Klipper printer
+
+[OpenAMS](https://github.com/OpenAMSOrg/openams) joins Bambu Lab AMS units to a Klipper printer
+through its Cortex Bridge. scribbler simulates the bridge (as OpenAMS's lab firmware) and the AMS
+units behind it, so OpenAMS's own installer, relay and Klipper plugin run on the printer unchanged.
+For now on the generic Raspberry Pi 3 printer (`generic-pi3b`); other printers are refused with
+the reason (no CDC-ACM driver in the kernel, or no systemd for OpenAMS's relay).
+
+    scribbler hw ID add-kit openams/cortex-bridge [ams=ams-2-pro,ams-ht]   the bridge, Bambu's buffer, up to four
+                                                    AMS (chained in that order), a splitter and a cutter lever
+    scribbler hw ID add openams-bridge              the bridge and its buffer alone
+    scribbler hw ID add ams-2-pro                   one more AMS at the end of the chain (or ams-1, ams-ht)
+    scribbler hw ID add cutter-lever                a cutter lever on the head (OpenAMS cuts at every tool change)
+    scribbler hw ID remove ams3                     the last AMS of the chain out again
+    scribbler ams ID                                the bridge, its relay, the buffer, each AMS and its bays
+    scribbler control ID ams1a=pla/E53935/80/bambu:GFA00   a spool with a Bambu tag (petg/00AE42/100: no tag; none)
+    scribbler control ID ams1a=out|in|empty|jam|clog|ok    the person at the printer; ams1a_tag=unreadable|ok
+    scribbler control ID ams2=off|on  bridge=off|on  bridge_usb=out|in  buffer=stuck|ok
+    scribbler control ID ams2_rh=55 ams2_temp=27 ams2_door=open|closed ams2_heater=overheat|ok ams2_fan=stalled|ok
+
+- **They are parts of the printer's hardware file**, each changed like any other part
+  (`hw ID set ams1 tube=1200`, `hw ID plug ams2 ams_buffer.AMS`). The chain is the cables: the
+  buffer's AMS port, then each AMS's OUT port; at most four AMS on a bridge. An AMS's name is
+  `ams` and a number, because its control words begin with it. Its serial number is written into
+  its part when it is added; its port on the printer, `/dev/oams/<uid>`, follows from it and stays
+  the same across starts and re-plugging.
+- **On a running printer** the bridge, and AMS units added to or taken from the end of the chain,
+  are plugged in or out at once: the bridge's roster changes and OpenAMS's relay makes or drops
+  the unit's port, as with a real cable.
+- **Install OpenAMS on the printer as on a real one** (`git clone https://github.com/OpenAMSOrg/openams.git
+  ~/openams && cd ~/openams && ./install.sh`); its installer finds the bridge and writes oams.cfg.
+  scribbler doesn't change printer.cfg. Put the cutter lever's place (`hw ID set cutter_lever ...`)
+  into oams.cfg's `pre_cut`, `cut` and `post_cut` variables.
+- **New spools** come with each AMS: Bambu PLA Basic with its tags (red, black, white, grey); an
+  AMS HT gets a PETG Basic. What was chosen (tube lengths, speeds, the dryers' models) and what is
+  left out: docs/fidelity.md, "OpenAMS: a Cortex Bridge and its AMS units".
+
 ### A worked example: a CFS on a Snapmaker U1
 
     scribbler attach u1 usb-rs485          # rs485a: a CH340, the U1's kernel has ch341

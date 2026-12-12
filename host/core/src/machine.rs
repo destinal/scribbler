@@ -1616,6 +1616,11 @@ impl Machine {
             }
             // boxes the user attached (`attach`): after the printer's own
             crate::attach::status(self, &mut s);
+            // OpenAMS's Cortex Bridge and its AMS units (`scribbler ams ID`)
+            let ams = crate::openams::status(self);
+            if !ams.is_null() {
+                s["ams"] = ams;
+            }
             if nano::firmware(&model, &self.meta["settings"]) {
                 // the unit runs its own program in an emulator of its own: the same words from there
                 s["feed_unit"] = self
