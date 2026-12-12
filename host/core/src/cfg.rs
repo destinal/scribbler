@@ -1916,9 +1916,9 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         }
         let raw = s.get("cs_pin").map(|c| c.trim().trim_start_matches(['!', '^', '~']).to_string()).unwrap_or_default();
         let chip = raw.split_once(':').map(|(c, _)| c.trim().to_string()).unwrap_or_else(|| "mcu".into());
-        let n = s.get("spi_bus").and_then(|b| {
-            b.trim().strip_prefix("spi")?.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<i64>().ok()
-        });
+        let n = s
+            .get("spi_bus")
+            .and_then(|b| b.trim().strip_prefix("spi")?.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<i64>().ok());
         let (Some(cs), Some(n), true) = (p.pin(s.get("cs_pin")), n, p.generic.contains_key(&chip)) else { continue };
         let (for_x, for_y) = (chip_x.as_deref() == Some(name.as_str()), chip_y.as_deref() == Some(name.as_str()));
         let feels = match (for_x, for_y) {
