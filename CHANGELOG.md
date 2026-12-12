@@ -2,6 +2,10 @@
 
 What changed in each release of scribbler, newest first.
 
+## Unreleased
+
+- **Power-loss resume height explained:** a K1C resumed after a power cut prints about 0.06 mm high. That's Creality's own resume, which adds the bed mesh's correction twice, so a real printer does the same. docs/fidelity.md now shows the numbers step by step, and what scribbler doesn't model when the power comes back (the motors' phase).
+
 ## 0.1.31 - 2026-12-12
 
 - **Attached CFS boxes routed to a head now get cut:** a cutter lever on the head (the hardware file's struck lever, now struck along X or Y, either way) cuts the fed filament, where before the head's cuts stayed at 0.

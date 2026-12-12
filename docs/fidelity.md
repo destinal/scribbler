@@ -474,6 +474,53 @@ the same way.
   Neither device tree makes that chip the system power controller, so the board stays powered
   until its switch is turned off. So the printer stays "running" with its board halted, as a real one does.
 
+### Resuming after a power cut
+
+When the power goes, the head stays where it was: the next start begins where the last run's
+motion record left it (`head-place.json` in the printer's folder), not back at the start
+position. The Z steps come back exactly. On a K1C cut mid-layer, the nozzle was 1.06875 mm
+above the bed before the cut and 1.06875 mm after the restart, and Creality's 3 mm lift
+(`FORCE_MOVE`) took it to 4.06875 mm.
+
+**A K1-family or KE resume prints higher than it should, by the bed mesh's height at the spot
+where the head was cut off. Real printers do the same.** Creality's `CX_RESTORE_GCODE_STATE`
+(`gcode_move.py`, seen on firmware 1.3.3.46) homes X and Y, which lifts Z by 3 mm
+because Z isn't homed, and loads the default mesh. It then declares the toolhead's raw Z to be
+the saved G-code Z plus `variable_safe_z` (3 mm), with no mesh correction. But while printing,
+the toolhead had been at the G-code Z *plus* the mesh correction. The move back down goes
+through the mesh again, so the correction is added a second time. Here is a K1C cut during the
+layer at G-code Z 1.0, with stock Klipper. Its saved mesh averaged 0.070 mm, and upstream
+Klipper's ZMesh gives 0.0600 at the cut point (107.6, 101.9) and 0.0621 at the resume point
+(118.6, 118.6):
+
+| Step | Klipper's raw Z | True Z |
+|---|---|---|
+| Printing the layer at G-code 1.0 | 1.0600 (1.0 + mesh) | 1.06875 |
+| After the restart (Z unhomed) | 0 | 1.06875 |
+| After `G28 X Y` (its `FORCE_MOVE` +3) | 0 | 4.06875 |
+| `toolhead.set_position` | 4.0 (1.0 + 3) | 4.06875 |
+| Moved down to G-code Z 1.0 | 1.0621 (1.0 + mesh) | 1.1309 |
+
+What's left of that layer is laid at 1.130 instead of 1.069, and the next layer at 1.330
+instead of 1.269: 0.061 mm high, which is the mesh at the cut point to within one microstep
+(0.00078 mm). microklippy runs the same arithmetic and lands at the same +0.0625. A negative
+mesh value would push the nozzle into the part instead. Above `fade_end` (50 mm on the K1C)
+the error is the mesh's fade target, which defaults to its average. The KE's restore has the
+same steps, plus its timelapse move (`z_toolhead_moved`). A simulated KE's mesh is flat, so
+the error doesn't show there.
+
+Not modelled: the steppers' phase when the power comes back. A TMC2209 that loses its supply
+starts again from its reset microstep position. The first time Klipper enables the motor, the
+rotor turns to the nearest position for that phase, which can be up to two full steps (half an
+electrical cycle) either way. On the K1C's Z (8 mm lead, 64:20 gearing, 200 steps) a full
+step is 0.0125 mm, so a real bed can come back up to ±0.025 mm off. With the motor off, a
+loaded rotor may also settle into its nearest detent, up to ±0.00625 mm away. scribbler's
+drivers have no phase: their MSCNT always reads 0, and the head comes back to the exact
+microstep. X and Y are homed again by the resume, so only Z matters here. One more small
+difference: the motion record keeps three decimals and the start truncates to whole
+microsteps, so a Z that falls between two printed values can come back one microstep
+(0.00078 mm on the K1C) lower.
+
 ### The configuration memory (Ingenic X2000E and Allwinner T113 printers)
 
 The K1 family's and the Nebula Pad's BL24C16 (2 KB on I2C2), and the T113 boards' BL24C16F
