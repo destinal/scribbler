@@ -1725,7 +1725,15 @@ index 6f5b2ad..582e673 100644
      select ALLWINNER_I2C
      select ALLWINNER_WDT
      select SERIAL_MM
-@@ -460,6 +459,7 @@ config NPCM7XX
+@@ -367,6 +366,7 @@ config RASPI
+     select USB_DWC2
+     select BCM2835_SPI
+     select BCM2835_I2C
++    select SCRIBBLER_WIFI_AP # the Pi 3B's and Zero 2 W's Wi-Fi (raspi3b_scribbler.c)
+ 
+ config STM32F100_SOC
+     bool
+@@ -460,6 +460,7 @@ config NPCM7XX
      bool
      default y
      depends on TCG && ARM
@@ -1733,7 +1741,7 @@ index 6f5b2ad..582e673 100644
      select A9MPCORE
      select ADM1266
      select ADM1272
-@@ -727,3 +727,59 @@ config ARMSSE
+@@ -727,3 +728,59 @@ config ARMSSE
      select UNIMP
      select SSE_COUNTER
      select SSE_TIMER
@@ -3737,6 +3745,47 @@ index 87bb7df..101987c 100644
      type_register_static(&allwinner_sdhost_bus_info);
  }
  
+diff --git a/hw/sd/core.c b/hw/sd/core.c
+--- a/hw/sd/core.c
++++ b/hw/sd/core.c
+@@ -263,9 +263,26 @@ void sdbus_set_readonly(SDBus *sdbus, bo
+     }
+ }
+ 
++/*
++ * scribbler: the memory card on a bus, not a card soldered to it.  On the Raspberry Pi 3 and Zero 2 W
++ * the Arasan controller's bus also holds the Wi-Fi chip (an SDIO card on GPIO34-39), which stays
++ * where it is when the card slot's pins (GPIO48-53) are switched between the two controllers.
++ */
++static SDState *sdbus_memory_card(SDBus *sdbus)
++{
++    BusChild *kid;
++
++    QTAILQ_FOREACH(kid, &sdbus->qbus.children, sibling) {
++        if (object_dynamic_cast(OBJECT(kid->child), TYPE_SD_CARD)) {
++            return SDMMC_COMMON(kid->child);
++        }
++    }
++    return NULL;
++}
++
+ void sdbus_reparent_card(SDBus *from, SDBus *to)
+ {
+-    SDState *card = get_card(from);
++    SDState *card = sdbus_memory_card(from);
+     SDCardClass *sc;
+     bool readonly;
+ 
+@@ -284,8 +301,8 @@ void sdbus_reparent_card(SDBus *from, SD
+     sc = SDMMC_COMMON_GET_CLASS(card);
+     readonly = sc->get_readonly(card);
+ 
+-    sdbus_set_inserted(from, false);
+     qdev_set_parent_bus(DEVICE(card), &to->qbus, &error_abort);
++    sdbus_set_inserted(from, get_card(from) != NULL);   /* scribbler: a soldered card stays */
+     sdbus_set_inserted(to, true);
+     sdbus_set_readonly(to, readonly);
+ }
 diff --git a/hw/sd/sd.c b/hw/sd/sd.c
 index 780e9f6..b9fabb1 100644
 --- a/hw/sd/sd.c
@@ -3970,6 +4019,53 @@ index a612e5c..819afdf 100644
                      }
                      begin = s->data_count;
                      if ((length + begin) < block_size) {
+diff --git a/hw/sd/sdhci.c b/hw/sd/sdhci.c
+--- a/hw/sd/sdhci.c
++++ b/hw/sd/sdhci.c
+@@ -217,6 +217,19 @@ static uint8_t sdhci_slotint(SDHCIState
+          ((s->norintsts & SDHC_NIS_REMOVE) && (s->wakcon & SDHC_WKUP_ON_RMV));
+ }
+ 
++/*
++ * scribbler: Card Interrupt follows the SDIO card's line while the driver has it enabled; the
++ * driver cannot clear it while that lasts (the card clears it, by being served).
++ */
++static void sdhci_card_int(SDHCIState *s)
++{
++    if (s->sdio_card_irq && (s->norintstsen & SDHC_NISEN_CARDINT)) {
++        s->norintsts |= SDHC_NIS_CARDINT;
++    } else {
++        s->norintsts &= ~SDHC_NIS_CARDINT;
++    }
++}
++
+ /* Return true if IRQ was pending and delivered */
+ static bool sdhci_update_irq(SDHCIState *s)
+ {
+@@ -1333,6 +1346,7 @@ sdhci_write(void *opaque, hwaddr offset,
+             s->norintsts |= SDHC_NIS_INSERT;
+             s->pending_insert_state = false;
+         }
++        sdhci_card_int(s);
+         sdhci_update_irq(s);
+         break;
+     case SDHC_NORINTSIGEN:
+@@ -1436,6 +1450,15 @@ static void sdhci_init_readonly_register
+     }
+ }
+ 
++void sdhci_sdio_card_irq(void *opaque, int n, int level)
++{
++    SDHCIState *s = opaque;
++
++    s->sdio_card_irq = level;
++    sdhci_card_int(s);
++    sdhci_update_irq(s);
++}
++
+ /* --- qdev common --- */
+ 
+ void sdhci_initfn(SDHCIState *s)
 diff --git a/hw/timer/allwinner-a10-pit.c b/hw/timer/allwinner-a10-pit.c
 index bb99531..e4560e1 100644
 --- a/hw/timer/allwinner-a10-pit.c
@@ -4996,6 +5092,30 @@ index 2162fb5..b4cd094 100644
  bool sdbus_get_inserted(SDBus *sd);
  bool sdbus_get_readonly(SDBus *sd);
  /**
+diff --git a/include/hw/sd/sdhci.h b/include/hw/sd/sdhci.h
+--- a/include/hw/sd/sdhci.h
++++ b/include/hw/sd/sdhci.h
+@@ -103,10 +103,20 @@ struct SDHCIState {
+      * to be protected. Set wp_inverted to invert the signal.
+      */
+     bool wp_inverted;
++
++    /* scribbler: an SDIO card's interrupt (it holds DAT1 low), kept through a reset of the controller */
++    bool sdio_card_irq;
+ };
+ typedef struct SDHCIState SDHCIState;
+ 
+ /*
++ * scribbler: the interrupt of an SDIO card on the controller's bus, as a qemu_irq handler (OPAQUE: the
++ * SDHCIState): while it is high and the driver has enabled it, Card Interrupt (bit 8) is set in the
++ * Normal Interrupt Status register [SD Host Controller Simplified Specification 3.00, 2.2.17].
++ */
++void sdhci_sdio_card_irq(void *opaque, int n, int level);
++
++/*
+  * Controller does not provide transfer-complete interrupt when not
+  * busy.
+  *
 diff --git a/include/qemu/main-loop.h b/include/qemu/main-loop.h
 index 8c1241a..cd4694f 100644
 --- a/include/qemu/main-loop.h

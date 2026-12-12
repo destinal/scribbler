@@ -113,6 +113,7 @@ typedef struct Bcm43430 {
     bool joined;
     int64_t join_ms;                /* when (virtual clock) */
     int debug;                      /* SCRIBBLER_WIFI_DEBUG: every command and its answer's status on stderr */
+    unsigned chip_rev;              /* the chip's revision (scribbler_bcm43430_chip_rev): 1 unless the board says */
 } Bcm43430;
 
 static Bcm43430 *the_wifi;         /* one chip per board; the card object carries no state of its own */
@@ -319,6 +320,9 @@ static void wifi_eapol_out(void *opaque, const uint8_t *eapol, size_t len)
     memcpy(p + 10, w->ap->bssid, 6);
     p[16] = 0x88; p[17] = 0x8e;
     memcpy(p + 18, eapol, len);
+    if (w->debug) {
+        fprintf(stderr, "bcm43430: key agreement: the access point's message (state %d)\n", w->link.state);
+    }
     wifi_queue(w, CH_DATA, p, 4 + 14 + len);
 }
 
@@ -514,7 +518,7 @@ static void wifi_command(Bcm43430 *w, const uint8_t *req, size_t reqlen)
         break;
     case 52: do_leave = true; break;
     case 98:                                                    /* chip and board revisions */
-        stl_le_p(out, 0x14e4); stl_le_p(out + 4, 0x43e2); stl_le_p(out + 12, 1); stl_le_p(out + 16, 39);
+        stl_le_p(out, 0x14e4); stl_le_p(out + 4, 0x43e2); stl_le_p(out + 12, w->chip_rev); stl_le_p(out + 16, 39);
         stl_le_p(out + 20, 0x0726); stl_le_p(out + 24, 0x14e4); stl_le_p(out + 28, 0x1101);
         stl_le_p(out + 44, 43430);
         break;
@@ -653,6 +657,9 @@ static void wifi_frame(Bcm43430 *w, const uint8_t *f, size_t len)
             if (f[doff + 12] == 0x88 && f[doff + 13] == 0x8e) {
                 int r = scribbler_ap_eapol(&w->link, f + doff + 14, flen - doff - 14);
 
+                if (w->debug) {
+                    fprintf(stderr, "bcm43430: key agreement: the client's message -> %d (state %d)\n", r, w->link.state);
+                }
                 if (r < 0) {
                     /* a wrong password: the access point lets the client go ("4-way handshake timeout") */
                     w->reason = 15;
@@ -757,7 +764,7 @@ static uint32_t reg_read(Bcm43430 *w, uint32_t a)
         return v | 0x00030000;              /* every core: the clocks asked for are there */
     }
     switch (a) {
-    case CORE_CC + 0x000: return 0x1541a9a6;    /* BCM43430, revision 1 */
+    case CORE_CC + 0x000: return 0x1540a9a6 | (w->chip_rev & 15) << 16;    /* BCM43430 and its revision */
     case CORE_CC + 0x004: return 0x10480000;    /* capabilities: has power management */
     case CORE_CC + 0x0fc: return EROM_BASE;
     case CORE_CC + 0x604: return 0x18;          /* power management revision */
@@ -1186,6 +1193,18 @@ DEFINE_TYPES(wifi_types)
  * its network by ("x2000-wifi" on the X2000 boards; a -nic without a model is taken too).
  * HAS_REG_ON: the board drives the chip's enable line (scribbler_bcm43430_reg_on).
  */
+/*
+ * The chip's revision, for a board whose chip is another of the family: 1, the BCM43430A1/BCM43438 (the
+ * AP6212A, the Pi 3B's) and the 43436S; 2, the 43436P (the Raspberry Pi Zero 2 W's since November 2025).
+ * Drivers choose the firmware they load by it.
+ */
+void scribbler_bcm43430_chip_rev(unsigned rev)
+{
+    if (the_wifi) {
+        the_wifi->chip_rev = rev;
+    }
+}
+
 void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_model, bool has_reg_on)
 {
     Bcm43430 *w = g_new0(Bcm43430, 1);
@@ -1199,6 +1218,7 @@ void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_mo
     w->has_reg_on = has_reg_on;
     w->powered = !has_reg_on;
     w->debug = debug ? MAX(1, atoi(debug)) : 0;
+    w->chip_rev = 1;
     w->regs = g_hash_table_new(NULL, NULL);
     g_queue_init(&w->rxq);
     wifi_build_erom(w);

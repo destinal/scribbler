@@ -18,5 +18,7 @@ void scribbler_bcm43430_reg_on(void *opaque, int n, int level);
 /* the card's own interrupt on the SDIO bus (DAT1), for a host controller that takes it: high while it asks */
 void scribbler_bcm43430_card_irq(qemu_irq irq);
 bool scribbler_bcm43430_up(void);
+/* the chip's revision where the board's is not 1 (after scribbler_bcm43430_init): 2 for the 43436P */
+void scribbler_bcm43430_chip_rev(unsigned rev);
 
 #endif

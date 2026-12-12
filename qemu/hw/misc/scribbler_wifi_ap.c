@@ -324,6 +324,25 @@ static void aes_wrap(const uint8_t *kek, const uint8_t *in, size_t len, uint8_t 
     memcpy(out, a, 8);
 }
 
+/*
+ * The access point sends a message of the key agreement again when its answer does not come: hostapd's
+ * eapol_key_timeout_first (100 ms) after the first message, eapol_key_timeout_subseq (1 s) after the
+ * others, dot11RSNAConfigPairwiseUpdateCount (4) times in all, each with a new replay counter.  A client
+ * that missed the first (its supplicant not listening yet) answers the next, as on a real network.
+ */
+#define EAPOL_SENDS     4
+
+static void eapol_send(ScribblerAPLink *l, uint16_t info, const uint8_t *keydata, size_t datalen);
+
+static void eapol_resend(void *opaque)
+{
+    ScribblerAPLink *l = opaque;
+
+    if ((l->state == 1 || l->state == 2) && l->sends < EAPOL_SENDS && l->send) {
+        eapol_send(l, l->last_info, l->last_len ? l->last_data : NULL, l->last_len);
+    }
+}
+
 static void eapol_send(ScribblerAPLink *l, uint16_t info, const uint8_t *keydata, size_t datalen)
 {
     uint8_t p[E_DATA + 128] = { 0 };
@@ -344,13 +363,32 @@ static void eapol_send(ScribblerAPLink *l, uint16_t info, const uint8_t *keydata
     if (info & KEY_INFO_MIC) {
         eapol_mic(l, p, len, p + E_MIC);
     }
+    if (info != l->last_info || datalen != l->last_len) {
+        l->sends = 0;                       /* (a new message, not this one again) */
+    }
+    l->last_info = info;
+    l->last_len = MIN(datalen, sizeof(l->last_data));
+    if (datalen) {
+        memmove(l->last_data, keydata, l->last_len);    /* (a resend's keydata is last_data itself) */
+    }
+    if (!l->resend) {
+        l->resend = timer_new_ms(QEMU_CLOCK_VIRTUAL, eapol_resend, l);
+    }
+    l->sends++;
+    timer_mod(l->resend, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + (l->sends == 1 && l->state == 1 ? 100 : 1000));
     l->send(l->opaque, p, len);
 }
 
 void scribbler_ap_link_start(ScribblerAPLink *l, const ScribblerAP *ap, const uint8_t *sta,
                          void (*send)(void *opaque, const uint8_t *eapol, size_t len), void *opaque)
 {
+    QEMUTimer *resend = l->resend;
+
+    if (resend) {
+        timer_del(resend);
+    }
     memset(l, 0, sizeof(*l));
+    l->resend = resend;
     l->ap = ap;
     l->send = send;
     l->opaque = opaque;

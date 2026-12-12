@@ -43,6 +43,10 @@ Rp2040 *rp2040_init(GD32State *s, Object *owner, const char *name, int index, ui
 /* the firmware: a .uf2 file (its blocks for the flash), else the flash's image from its start */
 void rp2040_load(Rp2040 *r, const char *file);
 void rp2040_reset(Rp2040 *r);
+/* the chip's line to the printer's computer is a wire on gpio0 (TX) / gpio1 (RX), UART0's pins, not its USB port */
+void rp2040_uart_line(Rp2040 *r, Chardev *line);
+/* the flash chip's unique id, where the printer's description gives it (Klipper's USB serial number is made of it) */
+void rp2040_set_uid(Rp2040 *r, const uint8_t uid[8]);
 /* the flash's unique id as Klipper's USB serial number shows it: 16 hex digits */
 void rp2040_serial(Rp2040 *r, char out[17]);
 

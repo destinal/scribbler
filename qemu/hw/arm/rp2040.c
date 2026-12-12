@@ -60,7 +60,9 @@
  *               FS_SCL_HCNT/LCNT, the address phase and its NACK (TX_ABRT, 7B_ADDR_NOACK: the
  *               FIFO flushed until CLR_TX_ABRT), the receive FIFO; the devices on the gpios the
  *               bus is switched to (FUNCSEL 3)
- *   UART, SPI, PWM, RTC: registers kept, nothing on their pins (not in this firmware's use)
+ *   UART0/1     PL011s (rp2040_uart.c.inc): the chip's line to the printer's computer on gpio0/gpio1 when
+ *               it is wired by UART (a BTT SKR Pico on a Raspberry Pi's header)
+ *   SPI, PWM, RTC: registers kept, nothing on their pins (not in these firmwares' use)
  * ---- USBCTRL (0x50100000 DPRAM, 0x50110000 registers): rp2040_usb.c ----
  * ---- SIO (0xd0000000) ----
  *   CPUID 0; GPIO_OUT/OE and their SET/CLR/XOR, GPIO_IN (from the board's pin model),
@@ -114,11 +116,11 @@ enum {                                  /* the APB blocks, by address / 16 KiB *
 };
 
 enum {                                  /* RESETS' bits */
-    RS_ADC = 0, RS_I2C0 = 3, RS_I2C1 = 4, RS_IO_BANK0 = 5, RS_PADS_BANK0 = 8, RS_TIMER = 21,
+    RS_ADC = 0, RS_I2C0 = 3, RS_I2C1 = 4, RS_IO_BANK0 = 5, RS_PADS_BANK0 = 8, RS_TIMER = 21, RS_UART0 = 22, RS_UART1 = 23,
     RS_USBCTRL = 24, RS_ALL = 0x01ffffff,
 };
 
-enum { IRQ_TIMER0 = 0, IRQ_USBCTRL = 5, IRQ_I2C0 = 23, IRQ_I2C1 = 24, IRQ_ADC = 22 };
+enum { IRQ_TIMER0 = 0, IRQ_USBCTRL = 5, IRQ_UART0 = 20, IRQ_I2C0 = 23, IRQ_I2C1 = 24, IRQ_ADC = 22 };
 
 static const uint8_t rom_code[] = {
     0x00, 0x20, 0x04, 0x20, 0x1d, 0x00, 0x00, 0x00, 0x35, 0x00, 0x00, 0x00,
@@ -151,6 +153,18 @@ typedef struct Rp2040I2c {
     int64_t next_ns;                    /* when the transmit FIFO's head entry is done on the bus */
     qemu_irq irq;
 } Rp2040I2c;
+
+/* a UART (rp2040_uart.c.inc) */
+typedef struct Rp2040Uart {
+    Rp2040 *r;
+    int n;
+    uint32_t ibrd, fbrd, lcr_h, cr, ifls, imsc, ris, dmacr, rsr;
+    uint8_t rx[32], tx[32];
+    int rx_len, tx_len;
+    bool tx_busy;                       /* a character is on the wire */
+    QEMUTimer *tx_timer, *rt_timer;
+    qemu_irq irq;
+} Rp2040Uart;
 
 struct Rp2040 {
     GD32State *s;
@@ -216,6 +230,14 @@ struct Rp2040 {
     void *ldc_opaque, *temp_opaque;
     /* USB */
     Rp2040Usb *usb;
+    /* UARTs, and the board's wire on gpio0/gpio1 to the printer's computer where the chip's line is that */
+    Rp2040Uart uart[2];
+    bool uart_line_on;
+    CharFrontend uart_chr;
+    uint8_t wire[256];                  /* bytes from the printer's computer not yet at the receiver */
+    int wire_len;
+    bool wire_busy;
+    QEMUTimer *wire_timer;
 };
 
 static int64_t now_ns(void)
@@ -1154,6 +1176,8 @@ void rp2040_chip_temp(Rp2040 *r, double (*temp_c)(void *opaque), void *opaque)
  * the APB blocks
  */
 
+#include "rp2040_uart.c.inc"
+
 static void resets_changed(Rp2040 *r, uint32_t was)
 {
     uint32_t into = r->resets & ~was;           /* put into reset now */
@@ -1169,6 +1193,12 @@ static void resets_changed(Rp2040 *r, uint32_t was)
     }
     if (into & (1u << RS_I2C1)) {
         i2c_reset(&r->i2c[1]);
+    }
+    if (into & (1u << RS_UART0)) {
+        uart_reset(&r->uart[0]);
+    }
+    if (into & (1u << RS_UART1)) {
+        uart_reset(&r->uart[1]);
     }
     if (into & (1u << RS_IO_BANK0)) {
         memset(r->io_ctrl, 0, sizeof(r->io_ctrl));
@@ -1258,6 +1288,8 @@ static uint32_t apb_reg(Rp2040 *r, int block, unsigned reg)
         return 0;
     case B_I2C0: case B_I2C1:
         return i2c_read(&r->i2c[block - B_I2C0], reg);
+    case B_UART0: case B_UART1:
+        return uart_read(&r->uart[block - B_UART0], reg);
     case B_ADC:
         return adc_read(r, reg);
     case B_TIMER:
@@ -1379,6 +1411,9 @@ static void apb_set(Rp2040 *r, int block, unsigned reg, uint32_t val, uint32_t m
         return;
     case B_I2C0: case B_I2C1:
         i2c_write(&r->i2c[block - B_I2C0], reg, val, mask);
+        return;
+    case B_UART0: case B_UART1:
+        uart_write(&r->uart[block - B_UART0], reg, val, mask);
         return;
     case B_ADC:
         adc_write(r, reg, val, mask);
@@ -1697,6 +1732,8 @@ void rp2040_reset(Rp2040 *r)
     adc_reset(r);
     i2c_reset(&r->i2c[0]);
     i2c_reset(&r->i2c[1]);
+    uart_reset(&r->uart[0]);
+    uart_reset(&r->uart[1]);
     if (r->ldc) {
         ldc_reset(r->ldc);
     }
@@ -1762,6 +1799,11 @@ static void rp2040_fault_get(Object *obj, Visitor *v, const char *name, void *op
     g_string_append(j, "}");
     p = j->str;
     visit_type_str(v, name, &p, errp);
+}
+
+void rp2040_set_uid(Rp2040 *r, const uint8_t uid[8])
+{
+    memcpy(r->uid, uid, 8);
 }
 
 Rp2040 *rp2040_init(GD32State *s, Object *owner, const char *name, int index, uint8_t tag, Chardev *usb)
@@ -1847,6 +1889,7 @@ Rp2040 *rp2040_init(GD32State *s, Object *owner, const char *name, int index, ui
         r->i2c[i].irq = qdev_get_gpio_in(armv7m, IRQ_I2C0 + i);
     }
     r->usb = rp2040_usb_new(s, usb, qdev_get_gpio_in(armv7m, IRQ_USBCTRL));
+    uart_init(r, armv7m);
     /*
      * Klipper on this chip sleeps (WFI) between its timers, as on an STM32F103: a sleeping
      * processor's time must stop at its next timer and make up what it is behind the host's

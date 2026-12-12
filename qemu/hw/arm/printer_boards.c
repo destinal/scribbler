@@ -5230,6 +5230,7 @@ typedef struct BoardDesc {
     bool stm32[NMCU];                   /* an STM32F103 on USB (the Sovol SV08's two): family GD32_F303 with stm32f103() */
     int at32[NMCU];                     /* an Artery chip (the Snapmaker U1's): AT32_F403A, AT32_F415 (at32.c); 0: not one */
     bool rp2040[NMCU];                  /* a Raspberry Pi RP2040 (the BTT Eddy's; rp2040.c), on USB; pins gpio0-29 */
+    bool rp2040_wired[NMCU];            /* ... whose line is a serial wire (UART0 on gpio0/gpio1: an SKR Pico on a Pi's header) */
     /*
      * The FlashForge Creator 5's chips: "family": "n32g455" / "n32g430" (n32g4xx.c), and its
      * mainboard's "gd32h737" with "board": "creator5" (gd32h737.c: USART0, its motors' routes).
@@ -12871,6 +12872,9 @@ static const BoardDesc *desc_load(const char *path)
                 gen_desc_chip(d->nmcu, sub, path);
                 d->stm32[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "stm32f103") || gen_on_usb(d->nmcu, sub);
                 d->rp2040[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "rp2040");
+                d->rp2040_wired[d->nmcu] = d->rp2040[d->nmcu] && qdict_get_try_str(sub, "serial") &&
+                                           (g_str_has_prefix(qdict_get_try_str(sub, "serial"), "/dev/ttyS") ||
+                                            g_str_has_prefix(qdict_get_try_str(sub, "serial"), "/dev/ttyAMA"));
                 d->at32[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "at32f403a") ? AT32_F403A :
                                    !g_strcmp0(qdict_get_try_str(sub, "family"), "at32f415") ? AT32_F415 : 0;
                 d->creator5[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "creator5");
@@ -13844,7 +13848,16 @@ static void boards_init(MachineState *machine)
     mcu->uart_out = board_uart_out;
     if (d->rp2040[s->chip]) {
         /* an RP2040 (rp2040.c): its USB cable is the first "serial"; its firmware a .uf2 or the flash's image */
-        s->rp = rp2040_init(mcu, OBJECT(machine), d->mcu_name[s->chip], s->chip, s->uid_tag, s->sim_fw ? NULL : serial_hd(0));     /* (simulated: sim_chip_init()'s device has the cable) */
+        /* (on a serial line, not USB: a BTT SKR Pico on a Raspberry Pi's header - the "serial" is the wire on gpio0/gpio1) */
+        bool rp_usb = !d->rp2040_wired[s->chip];
+
+        s->rp = rp2040_init(mcu, OBJECT(machine), d->mcu_name[s->chip], s->chip, s->uid_tag, s->sim_fw || !rp_usb ? NULL : serial_hd(0));     /* (simulated: sim_chip_init()'s device has the cable) */
+        if (!rp_usb && !s->sim_fw) {
+            rp2040_uart_line(s->rp, serial_hd(0));
+        }
+        if (gen_has_uid[s->chip]) {
+            rp2040_set_uid(s->rp, gen_uid[s->chip]);    /* (the number printer.cfg's by-id name has: a generic printer's board) */
+        }
         if (machine->kernel_filename) {
             rp2040_load(s->rp, machine->kernel_filename);
         }

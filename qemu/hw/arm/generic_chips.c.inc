@@ -80,8 +80,10 @@ static void gen_desc_chip(int n, const QDict *sub, const char *path)
         exit(1);
     }
     gen_has_uid[n] = uid && *uid;
-    if (gen_has_uid[n] && !gen_hex(uid, gen_uid[n], 12)) {
-        error_report("desc: %s: chip \"%s\": \"uid\" is 24 hex digits, not \"%s\"", path, qdict_get_try_str(sub, "name") ?: "mcu", uid);
+    /* (an RP2040's number is its flash chip's unique id, 8 bytes: Klipper's USB serial number for it has 16 digits) */
+    if (gen_has_uid[n] && !gen_hex(uid, gen_uid[n], !g_strcmp0(family, "rp2040") ? 8 : 12)) {
+        error_report("desc: %s: chip \"%s\": \"uid\" is %s hex digits, not \"%s\"", path, qdict_get_try_str(sub, "name") ?: "mcu",
+                     !g_strcmp0(family, "rp2040") ? "16" : "24", uid);
         exit(1);
     }
     gen_has_uuid[n] = uuid && *uuid;

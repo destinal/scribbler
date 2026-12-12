@@ -29,6 +29,13 @@ typedef struct ScribblerAPLink {
     void (*send)(void *opaque, const uint8_t *eapol, size_t len);
     void *opaque;
     uint64_t pn[2];                 /* packet numbers of protected frames sent: to the client alone, to all */
+    /* the message waiting for its answer, sent again while none comes (as hostapd does: 100 ms after the first
+       message, then every second, four times in all) */
+    QEMUTimer *resend;
+    int sends;
+    uint16_t last_info;
+    uint8_t last_data[128];
+    size_t last_len;
 } ScribblerAPLink;
 
 const ScribblerAP *scribbler_ap(int n);

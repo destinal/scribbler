@@ -30,9 +30,13 @@
  *     printer's World, which the chips' emulators share): printer_boards.c's accelerometer, made by
  *     host_accel.c.inc.  Linux's spi-bcm2835 drives CE0 as a GPIO (cs-gpios in the board's tree).
  *
+ *   - The Wi-Fi chip on the Arasan controller (wifi=, pi3b_wifi), the ASB in front of V3D/ISP/H.264
+ *     (pi3b_asb), and the card slot back on the SD host controller at every reset (pi3b_reset).
+ *   - raspi02w-scribbler: the Raspberry Pi Zero 2 W (512 MB, no LAN9514, the 43436P Wi-Fi chip).
+ *
  * Not modelled here: the 40-pin header's UART routing by GPIO14/15's function (the PL011 is the
- * first -serial, the mini UART the second, as in raspi3b), GPIO inputs and their interrupts, the
- * Wi-Fi/Bluetooth chip (its SDIO slot is empty), HDMI (vc4/v3d), sound.
+ * first -serial, the mini UART the second, as in raspi3b), GPIO inputs and their interrupts,
+ * Bluetooth, HDMI (vc4/v3d), sound.
  *
  * GPL-2.0-or-later, as QEMU.
  */
@@ -50,14 +54,20 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/usb/usb.h"
 #include "hw/ssi/ssi.h"
+#include "hw/sd/sd.h"
+#include "hw/sd/sdhci.h"
+#include "hw/core/irq.h"
+#include "system/reset.h"
 #include "target/arm/cpu-qom.h"
 #include "net/net.h"
 #include "qom/object.h"
 #include <libfdt.h>
 
+#include "../misc/scribbler_bcm43430.h"
 #include "raspi_firmware.c.inc"
 
 #define PI3B_BOARD_REV      0xa02082    /* Pi 3 Model B rev 1.2, 1 GB, Sony UK */
+#define PI02W_BOARD_REV     0x902120    /* Pi Zero 2 W rev 1.0, 512 MB, Sony UK */
 #define PI3B_TIMER_HZ       19200000
 #define PI3B_GPU_MEM_MIB    64          /* the firmware's default on a 1 GB board */
 #define PI3B_DTB_ROOM       (256 * KiB) /* room for what QEMU adds after the plan (memory, chosen) */
@@ -70,6 +80,7 @@ void pb_host_accel_select(void *h, bool selected);
 uint8_t pb_host_accel_byte(void *h, uint8_t out);
 
 #define TYPE_PI3B_MACHINE MACHINE_TYPE_NAME("raspi3b-scribbler")
+#define TYPE_PI02W_MACHINE MACHINE_TYPE_NAME("raspi02w-scribbler")
 OBJECT_DECLARE_SIMPLE_TYPE(Pi3bState, PI3B_MACHINE)
 
 typedef struct Pi3bParam {
@@ -97,6 +108,12 @@ struct Pi3bState {
     uint32_t gpu_mem;
     /* an accelerometer on SPI0 (CE0), where the printer's description has one there */
     char *accel_desc, *world;
+    /* the Wi-Fi chip (wifi=): its name, and the line its "host wake" would be on (not wired on these boards) */
+    char *wifi;
+    qemu_irq wifi_wake;
+    /* the AXI bridges in front of V3D, ISP and H.264 (the ASB) */
+    MemoryRegion asb;
+    uint32_t asb_ctrl[8];
 };
 
 /* ---- a device on SPI0 with its select on a GPIO: the accelerometer (host_accel.c.inc) ---- */
@@ -181,7 +198,7 @@ static void pi3b_read_plan(Pi3bState *s)
 
     s->params = g_array_new(false, true, sizeof(Pi3bParam));
     s->overlays = g_array_new(false, true, sizeof(Pi3bOverlay));
-    s->revision = PI3B_BOARD_REV;
+    s->revision = RASPI_BASE_MACHINE_GET_CLASS(s)->board_rev;
     s->gpu_mem = PI3B_GPU_MEM_MIB;
     if (!s->firmware) {
         return;
@@ -364,6 +381,107 @@ static void *pi3b_get_dtb(const struct arm_boot_info *binfo, int *sizep)
     return fdt;
 }
 
+/*
+ * The Wi-Fi chip, an SDIO card on the Arasan controller's bus (GPIO34-39, "mmcnr" in the board's tree): the
+ * Pi 3B's BCM43438 (it reports itself as BCM43430 revision 1), the Zero 2 W's Synaptics/Cypress 43436P
+ * (BCM43430 revision 2, on boards made from November 2025) or its earlier 43436S (revision 1)
+ * [Raspberry Pi PCN 38]. Linux's brcmfmac picks the firmware by that revision: brcmfmac43430-sdio for
+ * revision 1, brcmfmac43430b0-sdio (the 43436's on a Zero 2 W) for 2.  Its enable line WL_ON is raised by
+ * the VideoCore firmware before Linux starts and its interrupt reaches the SoC through the SDIO bus (the
+ * trees have no out-of-band interrupt): the chip is on from the start, and its interrupt is the
+ * controller's Card Interrupt.  The memory card slot is on the SD host controller (GPIO48-53, ALT0) from
+ * the start, as the firmware leaves it, so that the Arasan controller never sees the card.
+ * "-nic ...,model=bcm43430" is the chip's network; without one it finds no network.
+ */
+static void pi3b_wifi(Pi3bState *s)
+{
+    BCMSocPeripheralBaseState *ps = BCM_SOC_PERIPHERALS_BASE(&s->soc.peripherals);
+    BusState *slot = qdev_get_child_bus(DEVICE(&s->soc), "sd-bus");
+    unsigned rev;
+
+    sdbus_reparent_card(SD_BUS(slot), &ps->sdhost.sdbus);
+    if (!g_strcmp0(s->wifi, "none")) {
+        return;
+    }
+    if (!g_strcmp0(s->wifi, "bcm43438") || !g_strcmp0(s->wifi, "43436s")) {
+        rev = 1;
+    } else if (!g_strcmp0(s->wifi, "43436p")) {
+        rev = 2;
+    } else {
+        error_report("raspi3b-scribbler: wifi=%s: bcm43438, 43436p, 43436s or none", s->wifi);
+        exit(1);
+    }
+    scribbler_bcm43430_init(BUS(&ps->sdhci.sdbus), &s->wifi_wake, "bcm43430", false);
+    scribbler_bcm43430_chip_rev(rev);
+    scribbler_bcm43430_card_irq(qemu_allocate_irq(sdhci_sdio_card_irq, &ps->sdhci, 0));
+    sdbus_set_inserted(&ps->sdhci.sdbus, true);
+}
+
+/*
+ * A reset (the system's reboot, the watchdog): QEMU's GPIO model puts every pin back to an input, and with
+ * GPIO48-53 its card slot on the Arasan controller.  On the board the VideoCore firmware then starts from
+ * the card again on the SD host controller (GPIO48-53, ALT0) before Linux runs: the card goes back there,
+ * so that the Arasan controller only ever has the Wi-Fi chip.
+ */
+static void pi3b_reset(MachineState *machine, ResetType type)
+{
+    Pi3bState *s = PI3B_MACHINE(machine);
+    BCMSocPeripheralBaseState *ps = BCM_SOC_PERIPHERALS_BASE(&s->soc.peripherals);
+
+    qemu_devices_reset(type);
+    sdbus_reparent_card(&ps->sdhci.sdbus, &ps->sdhost.sdbus);
+}
+
+/*
+ * The ASB (0x7e00a000): the AXI bridges in front of the V3D, ISP and H.264 blocks, which Linux's power-domain
+ * driver (bcm2835-power) stops before it powers a block down and lets go after.  QEMU's raspi has nothing
+ * there, and the driver's first read of it was a bus error that killed the kernel's deferred probing (on
+ * the Zero 2 W before the SD card's controller probed).  Each bridge's control register: REQ_STOP (bit 0)
+ * written, ACK (bit 1) follows it, as the bridge does once it has stopped or let go; the ID at 0x20 is "brdg".
+ * Writes carry the PM password in their top byte (0x5a).  [Linux drivers/pmdomain/bcm/bcm2835-power.c]
+ */
+#define PI3B_ASB_OFFSET     0xa000
+#define PI3B_ASB_BRDG_ID    0x62726467
+
+static uint64_t pi3b_asb_read(void *opaque, hwaddr addr, unsigned size)
+{
+    Pi3bState *s = opaque;
+
+    if (addr == 0x20) {
+        return PI3B_ASB_BRDG_ID;
+    }
+    if (addr < 0x20 && !(addr & 3)) {
+        uint32_t v = s->asb_ctrl[addr / 4];
+
+        return addr ? (v & ~2u) | (v & 1 ? 2 : 0) : v;    /* (0x00: the version) */
+    }
+    return 0;
+}
+
+static void pi3b_asb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+{
+    Pi3bState *s = opaque;
+
+    if (addr && addr < 0x20 && !(addr & 3) && (val >> 24) == 0x5a) {
+        s->asb_ctrl[addr / 4] = val & 0x00ffffff;
+    }
+}
+
+static const MemoryRegionOps pi3b_asb_ops = {
+    .read = pi3b_asb_read,
+    .write = pi3b_asb_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
+static void pi3b_asb(Pi3bState *s)
+{
+    BCMSocPeripheralBaseState *ps = BCM_SOC_PERIPHERALS_BASE(&s->soc.peripherals);
+
+    memory_region_init_io(&s->asb, OBJECT(s), &pi3b_asb_ops, s, "bcm2835-asb", 0x24);
+    memory_region_add_subregion_overlap(&ps->peri_mr, PI3B_ASB_OFFSET, &s->asb, 1);
+}
+
 /* the LAN9514: its hub in the SoC's USB port, the Ethernet chip in the hub's first port */
 static void pi3b_lan9514(Pi3bState *s)
 {
@@ -384,6 +502,12 @@ static void pi3b_lan9514(Pi3bState *s)
         qdev_prop_set_macaddr(DEVICE(eth), "mac", m.a);
     }
     usb_realize_and_unref(eth, bus, &error_fatal);
+}
+
+/* the Zero 2 W (raspi02w-scribbler): the same SoC (in the RP3A0 package) with 512 MB, no LAN9514 */
+static bool pi3b_zero2w(Pi3bState *s)
+{
+    return RASPI_BASE_MACHINE_GET_CLASS(s)->board_rev == PI02W_BOARD_REV;
 }
 
 static void pi3b_init(MachineState *machine)
@@ -413,7 +537,14 @@ static void pi3b_init(MachineState *machine)
     qdev_connect_clock_in(DEVICE(&ps->aux), "clk", qdev_get_clock_out(DEVICE(&ps->cprman), "vpu-out"));
 
     raspi_base_machine_init(machine, &soc->parent_obj);
-    pi3b_lan9514(s);
+    if (!s->wifi) {
+        s->wifi = g_strdup(pi3b_zero2w(s) ? "43436p" : "bcm43438");
+    }
+    pi3b_wifi(s);
+    pi3b_asb(s);
+    if (!pi3b_zero2w(s)) {
+        pi3b_lan9514(s);            /* (the Zero 2 W has no Ethernet and no hub: its one USB port is the SoC's) */
+    }
     pi3b_spi_accel(s);
 }
 
@@ -443,6 +574,19 @@ static void pi3b_set_world(Object *obj, const char *value, Error **errp)
     s->world = g_strdup(value);
 }
 
+static char *pi3b_get_wifi(Object *obj, Error **errp)
+{
+    return g_strdup(PI3B_MACHINE(obj)->wifi);
+}
+
+static void pi3b_set_wifi(Object *obj, const char *value, Error **errp)
+{
+    Pi3bState *s = PI3B_MACHINE(obj);
+
+    g_free(s->wifi);
+    s->wifi = g_strdup(value);
+}
+
 static char *pi3b_get_firmware(Object *obj, Error **errp)
 {
     return g_strdup(PI3B_MACHINE(obj)->firmware);
@@ -470,6 +614,7 @@ static void pi3b_class_init(ObjectClass *oc, const void *data)
     raspi_machine_class_common_init(mc, rmc->board_rev);
     mc->desc = "Raspberry Pi 3 Model B as a printer's computer (scribbler)";
     mc->init = pi3b_init;
+    mc->reset = pi3b_reset;
     mc->auto_create_sdcard = true;
     compat_props_add(mc->compat_props, pi3b_compat, G_N_ELEMENTS(pi3b_compat));
     object_class_property_add_str(oc, "boot-plan", pi3b_get_firmware, pi3b_set_firmware);
@@ -480,6 +625,25 @@ static void pi3b_class_init(ObjectClass *oc, const void *data)
         "the printer's description (printer.json): an ADXL345 it has on \"host:gpio8\" is on SPI0, CE0");
     object_class_property_add_str(oc, "world", pi3b_get_world, pi3b_set_world);
     object_class_property_set_description(oc, "world", "the printer's World, the file its chips' emulators share (world=)");
+    object_class_property_add_str(oc, "wifi", pi3b_get_wifi, pi3b_set_wifi);
+    object_class_property_set_description(oc, "wifi",
+        "the Wi-Fi chip: bcm43438 (the Pi 3B's, the default), 43436p or 43436s (the Zero 2 W's), none");
+}
+
+/*
+ * The Raspberry Pi Zero 2 W: the Pi 3B's machine with the Zero 2 W's revision code (512 MB; the RAM
+ * QEMU's raspi base gives follows it), no LAN9514 (the SoC's USB port is the board's micro-USB OTG
+ * socket, host mode through an OTG adapter: a controller board plugs straight in, or through a hub),
+ * and the 43436P Wi-Fi chip by default.
+ */
+static void pi02w_class_init(ObjectClass *oc, const void *data)
+{
+    MachineClass *mc = MACHINE_CLASS(oc);
+    RaspiBaseMachineClass *rmc = RASPI_BASE_MACHINE_CLASS(oc);
+
+    rmc->board_rev = PI02W_BOARD_REV;
+    raspi_machine_class_common_init(mc, rmc->board_rev);
+    mc->desc = "Raspberry Pi Zero 2 W as a printer's computer (scribbler)";
 }
 
 static const TypeInfo pi3b_types[] = {
@@ -495,6 +659,11 @@ static const TypeInfo pi3b_types[] = {
         .instance_size = sizeof(Pi3bState),
         .class_init = pi3b_class_init,
         .interfaces = aarch64_machine_interfaces,
+    },
+    {
+        .name = TYPE_PI02W_MACHINE,
+        .parent = TYPE_PI3B_MACHINE,
+        .class_init = pi02w_class_init,
     },
 };
 
