@@ -2165,6 +2165,24 @@ index 4339562..7a8c32c 100644
  
      fifo8_destroy(&s->recv_fifo);
      fifo8_destroy(&s->xmit_fifo);
+diff --git a/hw/display/bcm2835_fb.c b/hw/display/bcm2835_fb.c
+--- a/hw/display/bcm2835_fb.c
++++ b/hw/display/bcm2835_fb.c
+@@ -400,6 +400,14 @@ static void bcm2835_fb_reset(DeviceState
+ 
+     s->invalidate = true;
+     s->lock = false;
++    /*
++     * scribbler: the display back to the mode it is reset to. Left at the size the system had set (smaller than
++     * 640x480 with bcm2708_fb on a Pi with no screen, as DietPi has it), the next refresh after the system restarted
++     * itself drew the reset mode past the end of the display's surface and the emulator crashed.
++     */
++    if (s->con) {
++        qemu_console_resize(s->con, s->config.xres, s->config.yres);
++    }
+ }
+ 
+ static void bcm2835_fb_realize(DeviceState *dev, Error **errp)
 diff --git a/hw/i2c/allwinner-i2c.c b/hw/i2c/allwinner-i2c.c
 index c879e50..9d32e06 100644
 --- a/hw/i2c/allwinner-i2c.c

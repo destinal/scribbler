@@ -693,7 +693,10 @@ pub fn places(m: &Machine) -> Vec<(String, String)> {
     if let Ok(b) = m.board() {
         // (seen on a Hi: /mnt/UDISK/printer_data; on a K3, whose data is on its SD card: /mnt/SDCARD/cxsw/printer_data)
         let root = match (
-            b.data_card_dir().map(|dir| format!("/mnt/SDCARD{dir}")).or(b.data_home().map(|(dir, _)| dir.to_string())),
+            b.data_card_dir()
+                .map(|dir| format!("/mnt/SDCARD{dir}"))
+                .or(m.meta["data_home"].as_str().map(str::to_string))
+                .or(b.data_home().map(|(dir, _)| dir.to_string())),
             b.data_partition(),
         ) {
             (Some(dir), _) => Some(dir),

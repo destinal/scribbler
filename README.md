@@ -1979,22 +1979,34 @@ printer's web pages are forwarded from its Wi-Fi network: join "scribbler-open" 
 ### Your own printer on a Raspberry Pi (3B, Zero 2 W)
 
 `scribbler create NAME generic-pi02w CARD.img cfg=printer.cfg fw.mcu=klipper.uf2 network=wifi` (or `generic-pi3b`)
-makes a Pi from the SD card image you'd use (MainsailOS 3.0.2 is tested). The Pi's config.txt and cmdline.txt are
-followed at every start, as its firmware would.
+makes a Pi from the SD card image you'd use (MainsailOS 3.0.2 is tested; DietPi starts too, see below). The Pi's
+config.txt and cmdline.txt are followed at every start, as its firmware would.
 
-- **Wi-Fi:** `network=wifi` sets up the Wi-Fi on the printer's copy of the card as Raspberry Pi Imager does (cloud-init's
-  network-config on the boot partition; `wifi_network=scribbler`, the default, WPA2 with the password "scribbler", or
-  `scribbler-open`). Your image file isn't changed, and `status` shows what was set up. The Pi 3B's chip is a BCM43438,
+Before the first start, scribbler sets up the printer's copy of the card the way you would by hand: only the files the
+system offers for it, on the boot partition. The system itself is a normal one and nothing inside it is changed. Your
+image file stays as it is, and `status` shows what was set (`card_setup`).
+
+- **Wi-Fi:** `network=wifi` sets up the Wi-Fi as Raspberry Pi Imager does (cloud-init's network-config), or on a
+  DietPi card as DietPi's guide says (the network in dietpi-wifi.txt, Wi-Fi on in dietpi.txt);
+  `wifi_network=scribbler`, the default, WPA2 with the password "scribbler", or `scribbler-open`. The Pi 3B's chip is a BCM43438,
   the Zero 2 W's a 43436P (boards made since November 2025; `set ID wifi=43436s` for an earlier one). Bluetooth isn't
   emulated.
 - **Controller boards:** on USB (the Pi 3B's sockets; the Zero 2 W's one port, as through an OTG adapter, or the four
   sockets of a hub in it: `set ID usb_hub=usb2`, or `usb1` for a full-speed one), on CAN through
   a USB-CAN adapter (Pi 3B), or on the 40-pin header's UART (`serial: /dev/ttyAMA0` or `/dev/serial0`, with
   `dtoverlay=disable-bt` as MainsailOS has it): a BTT SKR Pico built for "UART0 on GPIO0/GPIO1", or a K1 mainboard.
-- **Serial console:** silent until you turn it on inside the Pi, as on the real one: raspi-config, Serial Port, login
-  shell over serial: yes (it adds `console=serial0,115200` to cmdline.txt). The window's Serial console page then shows
-  the boot messages and a login prompt. A board wired to the header UART takes that UART: the page then shows the Pi's
-  other one (the mini UART).
+- **Serial console:** on from the first start, for printers made with 0.1.32 or later: scribbler adds
+  `console=serial0,115200` to cmdline.txt, as raspi-config's "login shell over serial" does (DietPi has it already, and
+  `CONFIG_SERIAL_CONSOLE_ENABLE=1` in dietpi.txt). The window's Serial console page shows the boot messages and a login
+  prompt. It follows the header's pins: the PL011 where config.txt moves Bluetooth off it (`dtoverlay=disable-bt`, as
+  MainsailOS has it), otherwise the mini UART (DietPi). When printer.cfg puts a board on the header's UART
+  (`/dev/ttyAMA0`, `/dev/serial0` or `/dev/ttyS0`), the serial console is left off (on DietPi: set to 0, and DietPi
+  turns it off itself), because the board needs that port; `status` says so. Printers made earlier keep their card as
+  it was: turn it on inside the Pi (raspi-config, Serial Port).
+- **DietPi:** the Zero 2 W starts DietPi's own image for it (`DietPi_RPi234-ARMv8-Trixie.img`, from
+  dietpi.com): Wi-Fi, the serial console, adb and a reboot from inside work. printer.cfg goes to
+  /home/dietpi/printer_data/config. DietPi's software list has no Klipper, Moonraker or Mainsail: you put them on
+  yourself (KIAUH, or Klipper's and Mainsail's own install steps), as on a real DietPi.
 
 ### The Creality Hi (F018, firmware 1.1.0.79)
 

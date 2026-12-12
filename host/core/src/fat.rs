@@ -578,6 +578,8 @@ pub struct Item {
     pub dir: bool,
     pub size: u64,
     first: u32,
+    /// where its 32-byte entry is in the image (the folder's cluster and place in it)
+    entry: u64,
 }
 
 pub struct Volume {
@@ -754,7 +756,7 @@ impl Volume {
                 continue;
             }
             let mut long: Vec<(u8, u8, [u16; 13])> = Vec::new();
-            for e in list.chunks_exact(32) {
+            for (n, e) in list.chunks_exact(32).enumerate() {
                 if e[0] == 0 {
                     break;
                 }
@@ -822,11 +824,12 @@ impl Volume {
                 at.push(name);
                 let first = (u16::from_le_bytes([e[20], e[21]]) as u32) << 16 | u16::from_le_bytes([e[26], e[27]]) as u32;
                 let size = u32::from_le_bytes(e[28..32].try_into().unwrap()) as u64;
+                let entry = self.offset(chain[n * 32 / cb as usize]) + (n * 32) as u64 % cb;
                 if e[11] & 0x10 != 0 {
-                    out.items.push(Item { path: at.clone(), dir: true, size: 0, first });
+                    out.items.push(Item { path: at.clone(), dir: true, size: 0, first, entry });
                     todo.push((at, first));
                 } else {
-                    let item = Item { path: at, dir: false, size, first };
+                    let item = Item { path: at, dir: false, size, first, entry };
                     if size == 0 {
                         if first != 0 {
                             // (Linux leaves a chain on a file it is still writing)
@@ -871,6 +874,37 @@ impl Volume {
             f.seek(SeekFrom::Start(self.offset(*c)))?;
             f.write_all(piece)?;
         }
+        f.sync_all()?;
+        Ok(())
+    }
+
+    /// Writes a file anew in the clusters it has, `data` of another length as long as it needs as many
+    /// clusters (a line added to a short text file): its contents, and the size in its folder's entry.
+    /// No table changes. The volume must be whole.
+    pub fn rewrite(&mut self, image: &Path, path: &str, data: &[u8]) -> Result<()> {
+        let checked = self.check();
+        if let Some(p) = checked.problems.first() {
+            bail!("the volume is damaged: {p}");
+        }
+        let want: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(str::to_ascii_lowercase).collect();
+        let item = checked
+            .items
+            .iter()
+            .find(|i| !i.dir && i.path.iter().map(|n| n.to_ascii_lowercase()).eq(want.iter().cloned()))
+            .ok_or_else(|| anyhow!("the volume has no {path}"))?;
+        let cb = self.cluster_bytes();
+        if item.size == 0 || data.is_empty() || item.size.div_ceil(cb) != (data.len() as u64).div_ceil(cb) {
+            bail!("{path} is {} bytes: {} would not fit the room it has", item.size, data.len());
+        }
+        let mut owned = vec![false; self.fat.len()];
+        let chain = self.chain(item.first, &mut owned, item.size.div_ceil(cb)).map_err(|e| anyhow!("{path}: {e}"))?;
+        let mut f = std::fs::OpenOptions::new().write(true).open(image).with_context(|| format!("{}", image.display()))?;
+        for (c, piece) in chain.iter().zip(data.chunks(cb as usize)) {
+            f.seek(SeekFrom::Start(self.offset(*c)))?;
+            f.write_all(piece)?;
+        }
+        f.seek(SeekFrom::Start(item.entry + 28))?;
+        f.write_all(&(data.len() as u32).to_le_bytes())?;
         f.sync_all()?;
         Ok(())
     }
@@ -936,6 +970,34 @@ mod tests {
         got.clear();
         v.read(other, &mut got).unwrap();
         assert_eq!(got, b"other");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_short_file_written_anew_with_another_length() {
+        let d = temp("rewrite");
+        let folder = d.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("cmdline.txt"), b"console=tty1 root=PARTUUID=1234-02 rootwait\n").unwrap();
+        std::fs::write(folder.join("config.txt"), b"enable_uart=1\n").unwrap();
+        let image = d.join("card.img");
+        build(Some(&folder), &image, MIN_SIZE, "bootfs").unwrap();
+        let longer = b"console=serial0,115200 console=tty1 root=PARTUUID=1234-02 rootwait\n";
+        let mut v = Volume::open(&image).unwrap();
+        v.rewrite(&image, "CMDLINE.TXT", longer).unwrap();
+        assert!(v.rewrite(&image, "config.txt", &vec![b'#'; 1 << 20]).is_err(), "more clusters are refused");
+        let mut v = Volume::open(&image).unwrap();
+        let c = v.check();
+        assert!(c.problems.is_empty(), "{:?}", c.problems);
+        let item = c.items.iter().find(|i| i.path.last().is_some_and(|n| n == "cmdline.txt")).unwrap();
+        assert_eq!(item.size, longer.len() as u64);
+        let mut got = Vec::new();
+        v.read(item, &mut got).unwrap();
+        assert_eq!(got, longer);
+        let other = c.items.iter().find(|i| i.path.last().is_some_and(|n| n == "config.txt")).unwrap();
+        got.clear();
+        v.read(other, &mut got).unwrap();
+        assert_eq!(got, b"enable_uart=1\n");
         let _ = std::fs::remove_dir_all(&d);
     }
 

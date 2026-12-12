@@ -11,7 +11,7 @@
 //!   apply - a Pi 3 Model B's, or a Zero 2 W's ([pi0], [pi0w], [pi02]) - the others do not; `include` files): kernel, arm_64bit, initramfs / auto_initramfs,
 //!   device_tree, os_prefix, overlay_prefix, cmdline, dtoverlay (with its parameters, and the dtparam
 //!   lines that follow it - a parameter the overlay has not is the base tree's: the machine does that),
-//!   dtparam, gpu_mem / gpu_mem_1024, enable_uart;
+//!   dtparam, gpu_mem / gpu_mem_256 / gpu_mem_512 / gpu_mem_1024, enable_uart;
 //! - the kernel, its RAM disk, the board's device tree and the overlays named are copied out of the
 //!   card's boot partition into the printer's folder (`boot/`), with the plan the machine follows for
 //!   the device tree (`boot/firmware.txt`: overlays and parameters merged with libfdt, the serial
@@ -105,6 +105,9 @@ pub struct Config {
     /// the base tree's parameters (dtparam= before any dtoverlay=, or after an empty dtoverlay=)
     pub params: Vec<(String, String)>,
     pub gpu_mem: Option<u32>,
+    /// gpu_mem_256, gpu_mem_512, gpu_mem_1024: for a board of that much memory, before gpu_mem
+    pub gpu_mem_256: Option<u32>,
+    pub gpu_mem_512: Option<u32>,
     pub gpu_mem_1024: Option<u32>,
     pub enable_uart: Option<bool>,
 }
@@ -185,6 +188,8 @@ fn parse_into(
             "overlay_prefix" => c.overlay_prefix = Some(value.to_string()),
             "cmdline" => c.cmdline = Some(value.to_string()),
             "gpu_mem" => c.gpu_mem = value.parse().ok(),
+            "gpu_mem_256" => c.gpu_mem_256 = value.parse().ok(),
+            "gpu_mem_512" => c.gpu_mem_512 = value.parse().ok(),
             "gpu_mem_1024" => c.gpu_mem_1024 = value.parse().ok(),
             "enable_uart" => c.enable_uart = Some(yes(value)),
             "dtoverlay" => {
@@ -248,9 +253,16 @@ impl Config {
         format!("{}{}", self.os_prefix, self.cmdline.as_deref().unwrap_or("cmdline.txt"))
     }
 
-    /// The MiB the VideoCore keeps (gpu_mem_1024 on a 1 GB board, else gpu_mem, else the default).
+    /// The MiB the VideoCore keeps (gpu_mem_512 on a 512 MB board, gpu_mem_1024 on a 1 GB one..., else gpu_mem,
+    /// else the default).
     pub fn gpu_mem(&self, pi: &Pi) -> u32 {
-        let v = if pi.ram_mib == 1024 { self.gpu_mem_1024.or(self.gpu_mem) } else { self.gpu_mem };
+        let own = match pi.ram_mib {
+            256 => self.gpu_mem_256,
+            512 => self.gpu_mem_512,
+            1024 => self.gpu_mem_1024,
+            _ => None,
+        };
+        let v = own.or(self.gpu_mem);
         v.unwrap_or(pi.gpu_mem_default).clamp(16, pi.ram_mib - 80)
     }
 }
@@ -313,6 +325,27 @@ pub fn plan_text(pi: &Pi, c: &Config, overlays: &[(String, Vec<(String, String)>
         c.gpu_mem(pi)
     );
     out
+}
+
+/// The UART on the 40-pin header's GPIO14/15 at the last start, by the plan `boot_files` wrote: the PL011 (0) where
+/// an overlay moved Bluetooth off it (disable-bt, miniuart-bt and their pi3- names), else the mini UART (1), as the
+/// Pi 3's and Zero 2 W's firmware leave it. None: no plan.
+pub fn header_uart(dir: &Path) -> Option<u32> {
+    let plan = std::fs::read_to_string(dir.join(PLAN)).ok()?;
+    Some(header_uart_of(&plan))
+}
+
+fn header_uart_of(plan: &str) -> u32 {
+    let moved = plan.lines().filter_map(|l| l.strip_prefix("overlay ")).any(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f).trim_end_matches(".dtbo");
+        let name = name.split_once('-').map(|(_, n)| n).unwrap_or(name);
+        matches!(name.strip_prefix("pi3-").unwrap_or(name), "disable-bt" | "miniuart-bt")
+    });
+    if moved {
+        0
+    } else {
+        1
+    }
 }
 
 /// Whether a file is a Raspberry Pi card's image: an MBR disk whose FAT boot partition has the
@@ -402,6 +435,165 @@ pub fn imager_wifi(card: &Path, ssid: &str) -> Result<()> {
     }
 }
 
+/// The system on a card, as far as the files a person edits on its boot partition before the first start go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardSystem {
+    /// DietPi: dietpi.txt and dietpi-wifi.txt, read by its first start (dietpi-firstboot)
+    DietPi,
+    /// Raspberry Pi OS and the images made from it (MainsailOS): Raspberry Pi Imager's files, cloud-init's network-config
+    Imager,
+}
+
+impl CardSystem {
+    pub(crate) fn of(boot: &mut crate::extlinux::Boot) -> CardSystem {
+        if boot.read_file(DIETPI_TXT).is_ok() {
+            CardSystem::DietPi
+        } else {
+            CardSystem::Imager
+        }
+    }
+}
+
+/// The system on a Raspberry Pi card image (None: not a card this can read).
+pub fn card_system(card: &Path) -> Option<CardSystem> {
+    crate::extlinux::Boot::open(card).ok().map(|mut b| CardSystem::of(&mut b))
+}
+
+/// DietPi's user's home, where printer_data is (Raspberry Pi OS and MainsailOS: /home/pi, boards.json's).
+pub const DIETPI_HOME: &str = "/home/dietpi";
+
+/// DietPi's settings for its first start, and its Wi-Fi networks, on the card's boot partition.
+pub const DIETPI_TXT: &str = "dietpi.txt";
+pub const DIETPI_WIFI_TXT: &str = "dietpi-wifi.txt";
+
+/// The serial console's line in cmdline.txt, as raspi-config puts it (Interface Options, Serial Port, login shell: yes).
+pub const SERIAL_CONSOLE: &str = "console=serial0,115200";
+
+/// What a person sets on a new card before its first start, as scribbler does on the printer's copy.
+pub struct FirstStart<'a> {
+    /// the Wi-Fi network to join (one of `WIFI_NETWORKS`)
+    pub wifi: Option<&'a str>,
+    /// a login on the serial console (the 40-pin header's UART); off when a controller board is wired to that UART
+    pub serial_console: bool,
+}
+
+/// `KEY=value` set in a settings file of DietPi's (dietpi.txt, dietpi-wifi.txt): the first line that sets the key,
+/// not a comment. The key must be there (DietPi's programs read the file's lines and do not add them).
+pub fn set_setting(text: &str, key: &str, value: &str) -> Result<String> {
+    let mut found = false;
+    let mut out = String::with_capacity(text.len() + value.len());
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim_start();
+        if !found && bare.strip_prefix(key).is_some_and(|r| r.starts_with('=')) {
+            found = true;
+            out += &format!("{key}={value}{}", if line.ends_with('\n') { "\n" } else { "" });
+        } else {
+            out += line;
+        }
+    }
+    if !found {
+        bail!("the card's DietPi settings have no {key}");
+    }
+    Ok(out)
+}
+
+/// cmdline.txt with the serial console, as raspi-config adds it: before root=, if no console is on the
+/// serial port already (serial0, ttyAMA0, ttyS0).
+pub fn with_serial_console(cmdline: &str) -> Option<String> {
+    let line = cmdline.lines().next().unwrap_or("").trim_end();
+    let on_serial = line.split_whitespace().any(|w| {
+        w.strip_prefix("console=")
+            .is_some_and(|c| ["serial0", "serial1", "ttyAMA0", "ttyS0"].iter().any(|t| c.split(',').next() == Some(*t)))
+    });
+    if on_serial {
+        return None;
+    }
+    let at = line.find("root=").filter(|i| *i == 0 || line[..*i].ends_with(' ')).unwrap_or(0);
+    Some(format!("{}{SERIAL_CONSOLE} {}\n", &line[..at], &line[at..]))
+}
+
+/// A single-quoted value for DietPi's dietpi-wifi.txt (sourced by bash): ' written as '\\''.
+fn quoted(v: &str) -> String {
+    format!("'{}'", v.replace('\'', "'\\''"))
+}
+
+/// Writes a file of the boot partition anew (`fat::Volume::rewrite`: in the room it has).
+fn rewrite(card: &Path, path: &str, data: &[u8]) -> Result<()> {
+    match crate::extlinux::Boot::open(card)? {
+        crate::extlinux::Boot::Fat32(mut vol, _) => vol.rewrite(card, path, data),
+        crate::extlinux::Boot::Fat16(_) => bail!("the card's boot partition is FAT16: only FAT32 can be written here"),
+    }
+}
+
+/// Sets up a new card as a person would before its first start, on the printer's own copy of it (the image it
+/// was made from is not touched): its Wi-Fi network, and a login on the serial console. Only the files the
+/// system offers for this are changed, the way its makers describe; nothing inside the system is. Says what was
+/// done, a line each.
+///
+/// - DietPi: dietpi.txt (AUTO_SETUP_NET_WIFI_ENABLED, AUTO_SETUP_NET_WIFI_COUNTRY_CODE, CONFIG_SERIAL_CONSOLE_ENABLE)
+///   and dietpi-wifi.txt (the first network). DietPi's own cmdline.txt has the serial console already; set to 0,
+///   DietPi takes it away itself at its first start.
+/// - Raspberry Pi OS, MainsailOS: cloud-init's network-config (`imager_wifi`), and console=serial0,115200 in
+///   cmdline.txt (with enable_uart=1 in config.txt where it is not there), as raspi-config does.
+pub fn first_start_files(card: &Path, setup: &FirstStart) -> Result<Vec<String>> {
+    let mut boot = crate::extlinux::Boot::open(card).with_context(|| format!("{}: the card's boot partition", card.display()))?;
+    let mut said = Vec::new();
+    match CardSystem::of(&mut boot) {
+        CardSystem::DietPi => {
+            let mut text = String::from_utf8_lossy(&boot.read_file(DIETPI_TXT)?).into_owned();
+            if let Some(ssid) = setup.wifi {
+                let password = WIFI_NETWORKS.iter().find(|(n, _)| *n == ssid).ok_or_else(|| anyhow!("no Wi-Fi network \"{ssid}\""))?.1;
+                text = set_setting(&text, "AUTO_SETUP_NET_WIFI_ENABLED", "1")?;
+                text = set_setting(&text, "AUTO_SETUP_NET_WIFI_COUNTRY_CODE", "US")?;
+                let mut wifi = String::from_utf8_lossy(&boot.read_file(DIETPI_WIFI_TXT)?).into_owned();
+                wifi = set_setting(&wifi, "aWIFI_SSID[0]", &quoted(ssid))?;
+                wifi = set_setting(&wifi, "aWIFI_KEY[0]", &quoted(password.unwrap_or("")))?;
+                wifi = set_setting(&wifi, "aWIFI_KEYMGR[0]", &quoted(if password.is_some() { "WPA-PSK" } else { "NONE" }))?;
+                rewrite(card, DIETPI_WIFI_TXT, wifi.as_bytes())?;
+                said.push(format!("Wi-Fi: set up to join \"{ssid}\" at the first start, as DietPi's guide says (dietpi-wifi.txt, and Wi-Fi on in dietpi.txt)"));
+            }
+            text = set_setting(&text, "CONFIG_SERIAL_CONSOLE_ENABLE", if setup.serial_console { "1" } else { "0" })?;
+            rewrite(card, DIETPI_TXT, text.as_bytes())?;
+            said.push(if setup.serial_console {
+                "serial console: on (CONFIG_SERIAL_CONSOLE_ENABLE=1 in dietpi.txt)".to_string()
+            } else {
+                "serial console: off, the 40-pin header's UART is your controller board's (CONFIG_SERIAL_CONSOLE_ENABLE=0 in dietpi.txt)"
+                    .to_string()
+            });
+        }
+        CardSystem::Imager => {
+            drop(boot);
+            if let Some(ssid) = setup.wifi {
+                imager_wifi(card, ssid)?;
+                said.push(format!(
+                    "Wi-Fi: set up to join \"{ssid}\" at the first start, as Raspberry Pi Imager does (cloud-init's {NETWORK_CONFIG} on the card's boot partition)"
+                ));
+            }
+            if setup.serial_console {
+                let mut boot = crate::extlinux::Boot::open(card)?;
+                let config = String::from_utf8_lossy(&boot.read_file("config.txt")?).into_owned();
+                let cmdline = String::from_utf8_lossy(&boot.read_file("cmdline.txt")?).into_owned();
+                drop(boot);
+                if let Some(line) = with_serial_console(&cmdline) {
+                    rewrite(card, "cmdline.txt", line.as_bytes())?;
+                }
+                if !config.lines().any(|l| l.trim().replace(' ', "") == "enable_uart=1") {
+                    let mut c = config.clone();
+                    if !c.ends_with('\n') {
+                        c.push('\n');
+                    }
+                    c += "[all]\nenable_uart=1\n";
+                    rewrite(card, "config.txt", c.as_bytes())?;
+                }
+                said.push(format!("serial console: on, as raspi-config turns it on ({SERIAL_CONSOLE} in cmdline.txt)"));
+            } else {
+                said.push("serial console: not turned on, the 40-pin header's UART is your controller board's".to_string());
+            }
+        }
+    }
+    Ok(said)
+}
+
 /// The kernel's command line `boot_files` left in the printer's directory.
 pub fn append(dir: &Path) -> String {
     std::fs::read_to_string(dir.join(APPEND)).map(|s| s.trim().to_string()).unwrap_or_default()
@@ -475,6 +667,11 @@ mod tests {
         assert_eq!(c.initramfs_file().as_deref(), Some("next/initrd.img"));
         assert_eq!(c.cmdline_file(), "next/cmdline.txt");
         assert_eq!(c.gpu_mem(&PI3B), 200, "gpu_mem_1024 on a 1 GB board");
+        assert_eq!(c.gpu_mem(&PI02W), 16, "gpu_mem on a 512 MB one");
+        // DietPi's
+        let c = parsed("gpu_mem_256=16\ngpu_mem_512=16\ngpu_mem_1024=16\narm_64bit=1\n");
+        assert_eq!((c.gpu_mem(&PI02W), c.gpu_mem(&PI3B)), (16, 16));
+        assert_eq!(parsed("gpu_mem=100\ngpu_mem_1024=200\n").gpu_mem(&PI02W), 100);
         assert!(parsed("dtparam=audio=on\n").kernel_file().is_err(), "32-bit: said, not started");
         assert_eq!(parsed("arm_64bit=1\n").initramfs_file(), None, "no auto_initramfs: none");
     }
@@ -506,5 +703,38 @@ mod tests {
             "{plan}"
         );
         assert!(plan.contains("# overlay gone: not on the card"), "{plan}");
+    }
+
+    #[test]
+    fn dietpi_settings_set_where_they_are() {
+        let text = "# Enable Ethernet or WiFi adapter\nAUTO_SETUP_NET_WIFI_ENABLED=0\n#AUTO_SETUP_NET_WIFI_ENABLED=0\nX=1";
+        let t = set_setting(text, "AUTO_SETUP_NET_WIFI_ENABLED", "1").unwrap();
+        assert_eq!(t, "# Enable Ethernet or WiFi adapter\nAUTO_SETUP_NET_WIFI_ENABLED=1\n#AUTO_SETUP_NET_WIFI_ENABLED=0\nX=1");
+        assert_eq!(set_setting(&t, "X", "2").unwrap().lines().last(), Some("X=2"));
+        assert!(set_setting(text, "AUTO_SETUP_NET", "1").is_err(), "a key is whole");
+        let w = set_setting("aWIFI_SSID[0]=''\naWIFI_SSID[1]=''\n", "aWIFI_SSID[0]", &quoted("it's")).unwrap();
+        assert_eq!(w, "aWIFI_SSID[0]='it'\\''s'\naWIFI_SSID[1]=''\n");
+    }
+
+    #[test]
+    fn the_serial_console_as_raspi_config_adds_it() {
+        // MainsailOS 3.0.2's
+        let mainsailos = "console=tty1 root=PARTUUID=27b94958-02 rootfstype=ext4 fsck.repair=yes rootwait resize\n";
+        assert_eq!(
+            with_serial_console(mainsailos).unwrap(),
+            "console=tty1 console=serial0,115200 root=PARTUUID=27b94958-02 rootfstype=ext4 fsck.repair=yes rootwait resize\n"
+        );
+        let dietpi = "root=PARTUUID=e593f05c-02 rootfstype=ext4 rootwait fsck.repair=yes net.ifnames=0 logo.nologo console=serial0,115200 console=tty1";
+        assert_eq!(with_serial_console(dietpi), None, "there already");
+        assert_eq!(with_serial_console("console=ttyAMA0,115200 root=/dev/mmcblk0p2"), None);
+        assert_eq!(with_serial_console("quiet").unwrap(), "console=serial0,115200 quiet\n");
+    }
+
+    #[test]
+    fn the_header_uart_follows_bluetooth() {
+        let plan = "base board.dtb\noverlay overlays/00-vc4-kms-v3d.dtbo\noverlay overlays/02-disable-bt.dtbo\nserial 0x1\n";
+        assert_eq!(header_uart_of(plan), 0, "MainsailOS: Bluetooth off, the PL011 on the header");
+        assert_eq!(header_uart_of("base board.dtb\noverlay overlays/00-pi3-miniuart-bt.dtbo\n"), 0);
+        assert_eq!(header_uart_of("base board.dtb\nparam audio=off\nserial 0x1\n"), 1, "DietPi: Bluetooth on, the mini UART");
     }
 }

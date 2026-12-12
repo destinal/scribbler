@@ -1163,6 +1163,13 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     // (A chip wired to the console's UART - a board on a Raspberry Pi's 40-pin header, its PL011 - has that
     // UART: the console is then the board's spare one ("console_spare"), and the UARTs go in the SoC's order.)
     let console = board.console_spare().filter(|_| s.chips.iter().any(|c| c.uart == board.console())).unwrap_or(board.console());
+    // (a Raspberry Pi whose config.txt leaves Bluetooth on the PL011, as DietPi's does: the 40-pin header has the
+    // mini UART, where serial0 then leads, and the console is that one)
+    let header = (board.image_kind() == crate::rpiboot::KIND).then(|| crate::rpiboot::header_uart(s.dir)).flatten();
+    let console = match header {
+        Some(h) if h != board.console() && !s.chips.iter().any(|c| c.uart == h) => h,
+        _ => console,
+    };
     let in_order = console != board.console();
     let console_args = [
         "-chardev".to_string(),

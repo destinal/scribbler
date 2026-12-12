@@ -5,6 +5,10 @@ What changed in each release of scribbler, newest first.
 ## Unreleased
 
 - **Power-loss resume height explained:** a K1C resumed after a power cut prints about 0.06 mm high. That's Creality's own resume, which adds the bed mesh's correction twice, so a real printer does the same. docs/fidelity.md now shows the numbers step by step, and what scribbler doesn't model when the power comes back (the motors' phase).
+- **Serial console on new Raspberry Pi printers:** a Pi printer made now has its serial console on from the first start. scribbler sets it on the printer's copy of the card before the first start, as you would by hand: `console=serial0,115200` in cmdline.txt, as raspi-config's "login shell over serial" adds it (DietPi has it already). The window's Serial console page shows the boot messages and a login prompt. When printer.cfg puts a controller board on the header's UART, the console is left off because the board needs that port, and `status` says so. Printers made before keep their card as it was.
+- **DietPi on the Raspberry Pi Zero 2 W:** DietPi's image starts: `network=wifi` writes DietPi's own Wi-Fi settings (dietpi-wifi.txt, dietpi.txt), the serial console follows the header's pins to the mini UART where Bluetooth keeps the other UART, and printer.cfg goes to /home/dietpi. DietPi's software list has no Klipper, so you put it on yourself, as on a real DietPi.
+- **Fix: config.txt's gpu_mem_512 and gpu_mem_256** were ignored, so a Zero 2 W with DietPi gave its GPU 64 MB instead of 16.
+- **Fix: a Pi whose system uses the firmware's framebuffer** (DietPi) crashed the emulator when it rebooted itself while the printer's window was open.
 
 ## 0.1.31 - 2026-12-12
 

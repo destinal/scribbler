@@ -47,6 +47,15 @@ fn pi_header_uart(serial: &str) -> bool {
     matches!(serial.trim(), "/dev/ttyAMA0" | "/dev/serial0")
 }
 
+/// Whether printer.cfg puts a chip on the Raspberry Pi's 40-pin header UART: the PL011 with Bluetooth off, or the mini
+/// UART (ttyS0) where Bluetooth keeps the PL011, as on DietPi.
+fn header_uart_chip(cfg: &Path, chip: &str) -> bool {
+    crate::cfg::read(cfg)
+        .iter()
+        .filter(|(s, _)| if chip == "mcu" { s.as_str() == "mcu" } else { s.strip_prefix("mcu ").map(str::trim) == Some(chip) })
+        .any(|(_, sec)| sec.get("serial").is_some_and(|v| pi_header_uart(v) || v.trim() == "/dev/ttyS0"))
+}
+
 /// The options of `create` that are a generic printer's: cfg=FILE, fw.NAME=FILE, network=KIND, wifi_network=NAME.
 pub fn is_option(key: &str) -> bool {
     key == "cfg" || key.starts_with("fw.") || key == "network" || key == "wifi_network"
@@ -277,6 +286,9 @@ pub fn new_printer(
     say(&format!("an SD card of {} GiB (the image's first start grows its system into it)", bytes >> 30));
     // printer.cfg, where the image's Klipper reads it: once, as the user would copy it
     let (home, _) = board.data_home().ok_or_else(|| anyhow!("the board has no home folder for printer_data (boards.json data.dir)"))?;
+    // (DietPi's user is "dietpi", where Raspberry Pi OS and MainsailOS have "pi")
+    let own_home = (crate::rpiboot::card_system(&card) == Some(crate::rpiboot::CardSystem::DietPi)).then_some(crate::rpiboot::DIETPI_HOME);
+    let home = own_home.unwrap_or(home);
     let at = format!("{home}/printer_data/config/printer.cfg");
     put_file(&card, &at, &std::fs::read(&plan.cfg)?)?;
     say(&format!("printer.cfg: {} copied to {at} on the card (it is yours: never changed by this program)", plan.cfg.display()));
@@ -294,13 +306,20 @@ pub fn new_printer(
         crate::sovol::add_adb(&card, dir, adbd, None, false)?;
         say("adb: a unit on the printer runs nocry-adbd on port 5555 of its network");
     }
-    // a Raspberry Pi on Wi-Fi: its card set up to join, as Raspberry Pi Imager does (the printer's copy only)
-    if let Some(ssid) = &wifi {
-        crate::rpiboot::imager_wifi(&card, ssid)?;
-        say(&format!(
-            "Wi-Fi: set up to join \"{ssid}\" at the first start, as Raspberry Pi Imager does (cloud-init's {} on the card's boot partition)",
-            crate::rpiboot::NETWORK_CONFIG
-        ));
+    // a Raspberry Pi: its card set up as a person sets up a new card before the first start (the printer's copy
+    // only): the Wi-Fi network, and a login on the serial console unless a board is wired to the header's UART
+    let mut card_setup = Value::Null;
+    if board.image_kind() == crate::rpiboot::KIND {
+        let header_board = plan.chips.iter().map(|(chip, _, _)| chip).find(|chip| header_uart_chip(&plan.cfg, chip));
+        let setup = crate::rpiboot::FirstStart { wifi: wifi.as_deref(), serial_console: header_board.is_none() };
+        let said = crate::rpiboot::first_start_files(&card, &setup)?;
+        said.iter().for_each(|l| say(l));
+        card_setup = json!({"done": said, "serial_console": header_board.is_none(),
+                            "how": "set on the printer's copy of the card before its first start, in the files a person edits by hand; the system is a normal one and nothing inside it is changed"});
+        if let Some(chip) = header_board {
+            card_setup["serial_console_off"] =
+                json!(format!("chip \"{chip}\" is on the 40-pin header's UART, which the serial console would use"));
+        }
     }
     let mut meta = json!({"name": name, "model": model_id, "created": crate::machine::now(),
                           "firmware": plan.image.file_name().unwrap_or_default().to_string_lossy(),
@@ -311,7 +330,18 @@ pub fn new_printer(
         meta["settings"]["adb"] = json!(true);
     }
     if let Some(ssid) = &wifi {
-        meta["wifi_setup"] = json!({"network": ssid, "how": "Raspberry Pi Imager's way: cloud-init's network-config on the card"});
+        let how = if own_home.is_some() {
+            "DietPi's way: dietpi-wifi.txt and dietpi.txt on the card"
+        } else {
+            "Raspberry Pi Imager's way: cloud-init's network-config on the card"
+        };
+        meta["wifi_setup"] = json!({"network": ssid, "how": how});
+    }
+    if !card_setup.is_null() {
+        meta["card_setup"] = card_setup;
+    }
+    if let Some(home) = own_home {
+        meta["data_home"] = json!(home);
     }
     let mut mach = Machine { id: id.to_string(), dir: dir.to_path_buf(), meta };
     mach.save()?;

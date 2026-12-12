@@ -389,6 +389,10 @@ impl Machine {
     /// card being one file system with no partitions); "" where it is on a partition of the
     /// printer's own storage.
     fn data_dir(&self) -> String {
+        // (a Raspberry Pi printer whose card's system keeps printer_data in another home: DietPi's /home/dietpi)
+        if let Some(home) = self.meta["data_home"].as_str() {
+            return home.to_string();
+        }
         self.board().ok().and_then(|b| b.data_card_dir().or(b.data_home().map(|(dir, _)| dir)).map(str::to_string)).unwrap_or_default()
     }
 
@@ -1453,6 +1457,12 @@ impl Machine {
         // a Raspberry Pi's Wi-Fi as set up on its card when it was made (`generic::new_printer`, as Raspberry Pi Imager does)
         if !self.meta["wifi_setup"].is_null() {
             s["wifi_setup"] = self.meta["wifi_setup"].clone();
+        }
+        // what was set on its card before the first start (`rpiboot::first_start_files`): the Wi-Fi network and the
+        // serial console (off, with why, where a controller board has the header's UART); printers made before
+        // 0.1.32 have none
+        if !self.meta["card_setup"].is_null() {
+            s["card_setup"] = self.meta["card_setup"].clone();
         }
         // how the screen is mounted (the setting "rotate"): as built, the panel, known mounts; while it runs, the turn now
         if let Some(mut mount) = self.board().ok().and_then(|b| b.screen_mount()) {
