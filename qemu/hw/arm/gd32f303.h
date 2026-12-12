@@ -222,6 +222,12 @@ struct GD32State {
     void (*sim_rx)(void *board, const uint8_t *buf, int size);
     uint32_t sim_baud;                  /* its line's rate, bits a second (gd32_sim_baud()), kept through a reset */
     uint32_t sim_hz;                    /* ... and the clock its model counts by: a whole chip's (no program sets its RCU) */
+    /* ... what it sends, on its way down the paced line (gd32_sim_send()): sim_txq_len bytes from sim_txq_head, the
+       first of them at the other end at sim_tx_end (the machine's time) */
+    uint8_t sim_txq[65536];
+    uint32_t sim_txq_head, sim_txq_len;
+    int64_t sim_tx_end;
+    QEMUTimer *sim_tx_timer;
     /* ... and where it hears that the board moved a pin and the level the chip sees there changed (gd32_set_pin(), gd32_set_idle()) */
     void (*sim_pin_seen)(void *board, int pin, int level);
     /* an H737 on the FlashForge Creator 5's mainboard, not Creality's K3's (gd32h737_creator5()) */

@@ -1565,11 +1565,67 @@ void gd32_sim_baud(GD32State *s, uint32_t baud, uint32_t hz)
     sim_divider(s);
 }
 
-/* what the model says to the printer's computer */
+/* the model's bytes whose stop bit has gone: at the other end now (gd32_sim_send()) */
+static void sim_tx_run(void *opaque)
+{
+    GD32State *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), byte = 10 * usart_bit_ns(s);
+    bool any = false;
+
+    if (s->boot || s->us_cut || s->ctl_off || s->board_held) {
+        s->sim_txq_len = 0;         /* (reset, without power, the cable out: what was still on its way is lost) */
+        return;
+    }
+    while (s->sim_txq_len && s->sim_tx_end <= now) {
+        uint8_t ch = s->sim_txq[s->sim_txq_head];
+
+        s->sim_txq_head = (s->sim_txq_head + 1) % sizeof(s->sim_txq);
+        s->sim_txq_len--;
+        if (s->us_tx_len < sizeof(s->us_tx)) {
+            s->us_tx[s->us_tx_len++] = ch;
+        }
+        if (s->line_bytes) {
+            s->line_bytes(s->board, false, &ch, 1);
+        }
+        any = true;
+        if (s->sim_txq_len) {
+            s->sim_tx_end += byte;  /* (the next one started as this one ended) */
+        }
+    }
+    if (s->sim_txq_len) {
+        timer_mod(s->sim_tx_timer, s->sim_tx_end);
+    }
+    if (any) {
+        qemu_bh_schedule(s->us_tx_bh);
+    }
+}
+
+/*
+ * What the model says to the printer's computer.  On a paced line (gd32_line_rate()) it goes at the line's rate,
+ * as what comes in does: each byte is at the other end when its stop bit has gone, ten bits after it started, and
+ * the next starts no sooner.  (Until 2026-12-12 the answer was all there at once: a get_clock's round trip took
+ * 0.4-0.8 ms at 230400 baud, where the line alone needs over 1.3.)  Else at once.
+ */
 void gd32_sim_send(GD32State *s, const uint8_t *buf, int len)
 {
     if (s->boot || s->us_cut || s->ctl_off || s->board_held) {     /* (without power, held in reset) */
         return;                     /* the boot loader has the line; or the cable is out */
+    }
+    if (s->us_paced && s->us_baud) {
+        int i;
+
+        if (!s->sim_tx_timer) {
+            s->sim_tx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_tx_run, s);
+        }
+        if (!s->sim_txq_len) {
+            s->sim_tx_end = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 10 * usart_bit_ns(s);
+        }
+        for (i = 0; i < len && s->sim_txq_len < sizeof(s->sim_txq); i++) {
+            s->sim_txq[(s->sim_txq_head + s->sim_txq_len++) % sizeof(s->sim_txq)] = buf[i];
+        }
+        s->us_sent += len;
+        sim_tx_run(s);
+        return;
     }
     if (s->us_tx_len + len <= sizeof(s->us_tx)) {
         memcpy(s->us_tx + s->us_tx_len, buf, len);
