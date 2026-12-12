@@ -32,7 +32,7 @@
     {
       "step": "0:PB10",
       "dir": "0:PB9",
-      "stop": "0:PC7",
+      "stop": "1:PB0",
       "dir_low_is_up": true,
       "steps_per_mm": 80.0,
       "driver": -1,

@@ -18,7 +18,7 @@
       "via_read": {
         "default": "line",
         "values": ["line", "switch"],
-        "about": "for a switch with \"via\" (its chip copies it onto a line to another chip): where today's runtime puts it - at the line's far end, where the firmware reads it (the Hi), or at the switch itself, the chip's own firmware carrying it across (the SPARKX i7)"
+        "about": "for a switch with \"via\" (its chip copies it onto a line to another chip): where today's runtime puts it - at the line's far end, where the firmware reads it, or at the switch itself, the chip's own firmware carrying it across (the Hi, the SPARKX i7, the Ender-3 V4)"
       }
     }
   },

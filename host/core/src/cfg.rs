@@ -558,8 +558,8 @@ pub struct Hints {
     pub fans: IndexMap<String, String>,
     /// The X end switch stays where the configuration's endstop_pin says, on the mainboard's
     /// chip, although an [io_remap] says it is on the tool head and copied there (models.json
-    /// "x_stop": "direct" - the Hi, which passed its self-check described that way and has
-    /// not been run the other way).
+    /// "x_stop": "direct"; no model has it now - the Hi had it until it was found to home X with
+    /// the switch on the tool head, its chip's firmware carrying it across, as the real one does).
     pub x_stop_direct: bool,
     /// One firmware file for every chip that has none under its own name, as a pattern
     /// (models.json "chip_firmware": the SV08's two chips run the same build,
@@ -1448,6 +1448,28 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
             }
         }
     }
+    // [io_remap] (the SPARKX i7, the Ender-3 V4, the Hi): the X end switch is not on
+    // the mainboard at all but on the tool head, on src_pin of the tool head's chip, whose
+    // firmware copies it - while X is homed (SET_IOREMAP S=1 in Creality's homing.py) - to
+    // remap_pin, the tool head's end of the trace that the probe uses the rest of the time
+    // ("wire"); the configuration's endstop_pin is the mainboard's end of that trace. So the
+    // switch is put where it is, and the chip's firmware carries it across. Which level the
+    // switch gives when pressed is not said: taken to be what the mainboard's pin is read
+    // for. (The firmware copies, it does not invert - seen with the i7's: after SET_IOREMAP
+    // S=1 and the switch's pin low, QUERY_ENDSTOPS says x open; G28 X ends where the pin
+    // goes high. The i8's configuration for the same board reads that pin directly, as
+    // "nozzle_mcu: PB3", high for pressed.)
+    if let (Some(r), Some(wire), false) = (p.sec("io_remap"), d.get("wire").cloned(), hints.x_stop_direct) {
+        let on_head = |key: &str| r.get(key).and_then(|pin| p.pin(Some(&format!("nozzle_mcu:{}", pin.trim()))));
+        if let (Some(src), Some(out), Some(Value::Array(axes))) = (on_head("src_pin"), on_head("remap_pin"), d.get_mut("axes")) {
+            if !wire["0"].is_null() && axes[0]["stop"] == wire["0"] && wire["1"] == json!(out) {
+                axes[0]["stop"] = json!(src);
+                guesses.push(format!("the X end switch is on the tool head ({src}), copied to the mainboard by the tool head's chip; it reads {} when pressed",
+                                     if axes[0]["stop_high"] == true { "high" } else { "low" }));
+            }
+        }
+    }
+    // (said before the Hi's cutter lever below, as the hardware file's bridge says them)
     // [motor_control] (the Hi): the X motor's "stalled" line, by which the printer finds the
     // filament cutter's lever. Where the lever stands: Creality's own figure where the
     // configuration has one ([box] cut_pos_x, less its correction), else 1.15 mm before the end.
@@ -1483,27 +1505,6 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 let at = xmax - 1.15;
                 d.insert("cutter".into(), json!({"stalled": pin, "at": at}));
                 guesses.push(format!("where the filament cutter's lever stands: X {} mm", at));
-            }
-        }
-    }
-    // [io_remap] (the SPARKX i7, the Ender-3 V4; the Hi has it too): the X end switch is not on
-    // the mainboard at all but on the tool head, on src_pin of the tool head's chip, whose
-    // firmware copies it - while X is homed (SET_IOREMAP S=1 in Creality's homing.py) - to
-    // remap_pin, the tool head's end of the trace that the probe uses the rest of the time
-    // ("wire"); the configuration's endstop_pin is the mainboard's end of that trace. So the
-    // switch is put where it is, and the chip's firmware carries it across. Which level the
-    // switch gives when pressed is not said: taken to be what the mainboard's pin is read
-    // for. (The firmware copies, it does not invert - seen with the i7's: after SET_IOREMAP
-    // S=1 and the switch's pin low, QUERY_ENDSTOPS says x open; G28 X ends where the pin
-    // goes high. The i8's configuration for the same board reads that pin directly, as
-    // "nozzle_mcu: PB3", high for pressed.)
-    if let (Some(r), Some(wire), false) = (p.sec("io_remap"), d.get("wire").cloned(), hints.x_stop_direct) {
-        let on_head = |key: &str| r.get(key).and_then(|pin| p.pin(Some(&format!("nozzle_mcu:{}", pin.trim()))));
-        if let (Some(src), Some(out), Some(Value::Array(axes))) = (on_head("src_pin"), on_head("remap_pin"), d.get_mut("axes")) {
-            if !wire["0"].is_null() && axes[0]["stop"] == wire["0"] && wire["1"] == json!(out) {
-                axes[0]["stop"] = json!(src);
-                guesses.push(format!("the X end switch is on the tool head ({src}), copied to the mainboard by the tool head's chip; it reads {} when pressed",
-                                     if axes[0]["stop_high"] == true { "high" } else { "low" }));
             }
         }
     }
@@ -2741,7 +2742,7 @@ cut_pos_max:-10
         // the cutter's lever: the middle of what the printer accepts, less its correction; the X driver's DIAG says so
         assert_eq!(d["cutter"], json!({"stalled": "0:PA8", "at": -12.9, "below": true}));
         assert!(guesses.iter().any(|g| g.contains("tool head (1:PB3)")) && guesses.iter().any(|g| g.contains("X -12.9 mm")));
-        // a model that keeps its X switch on the mainboard's pin (the Hi)
+        // a model that keeps its X switch on the mainboard's pin ("x_stop": "direct")
         let (d, _) = describe_with(&path, None, &Hints { x_stop_direct: true, ..Default::default() }).unwrap();
         assert_eq!(d["axes"][0]["stop"], "0:PC7");
         // without limits in the configuration: the module's own, at the high end (the Ender-3 V4)

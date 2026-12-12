@@ -1683,6 +1683,7 @@ fn the_hi_template_gives_cfg_rs_s_description_and_guesses() {
             "chip \"bed_mcu\" has no firmware in the package: the firmware of \"nozzle_mcu\" runs in its place",
             "heaters: 60 W hotend, 800 W mains bed on 220 V",
             "how stiff the nozzle's pressure sensor is: 450000 per mm",
+            "the X end switch is on the tool head (1:PB0), copied to the mainboard by the tool head's chip; it reads low when pressed",
             "where the filament cutter's lever stands: X 283.85 mm",
             "where the Z limit switches trip: 300 mm",
             "speed signal 1:PA9 belongs to the fan switched by 1:PB7",
@@ -1703,8 +1704,12 @@ fn the_hi_s_parts_drive_the_description() {
     let text = template_text(HI, "Hi");
     let d = |t: &str| lowered_with(t, Some(&hi_cfg()), &hi_fw(&[])).description;
     let stock = d(&text);
-    // the X switch is on the tool head and read at the mainboard's end of the line the head copies it onto
-    assert_eq!((&stock["axes"][0]["stop"], &stock["wire"]), (&json!("0:PC7"), &json!({"0": "0:PC7", "1": "1:PA15"})));
+    // the X switch is on the tool head, which copies it onto the line to the mainboard: it is put at the switch, the
+    // tool head chip's firmware carrying it across ("via_read": "switch", as the real Hi does it)
+    assert_eq!((&stock["axes"][0]["stop"], &stock["wire"]), (&json!("1:PB0"), &json!({"0": "0:PC7", "1": "1:PA15"})));
+    // ... read at the mainboard's end of the line with "via_read": "line"
+    let line = text.replace("\"via_read\": \"switch\"", "\"via_read\": \"line\"");
+    assert_eq!(d(&line)["axes"][0]["stop"], json!("0:PC7"));
     // ... plugged without "via" it is read where it is; a "via" that is no line's end is refused
     assert_eq!(d(&text.replace("\"via\": \"head.SWAP\"", "\"note\": \"read directly\""))["axes"][0]["stop"], json!("1:PB0"));
     let (m, _) = read_text(&text.replace("\"via\": \"head.SWAP\"", "\"via\": \"head.TH0\""), &Defs::library()).unwrap();
@@ -1713,7 +1718,7 @@ fn the_hi_s_parts_drive_the_description() {
     let with_own = lowered_with(&text, Some(&hi_cfg()), &hi_fw(&["bed0_110_G30-bed0_001_000.bin"]));
     assert_eq!(
         (with_own.description["mcus"][2].get("stand_in"), &with_own.description["mcus"][2]["firmware"], with_own.guesses.len()),
-        (None, &json!("bed0_110_G30-bed0_001_000.bin"), 10)
+        (None, &json!("bed0_110_G30-bed0_001_000.bin"), 11)
     );
     // the cutter's lever moved
     assert_eq!(d(&text.replace("\"at\": 283.85", "\"at\": 280"))["cutter"], json!({"stalled": "0:PA8", "at": 280.0}));
@@ -1772,7 +1777,7 @@ fn the_i7_template_gives_cfg_rs_s_printer_json_byte_for_byte() {
     );
     assert_eq!(adopt::template_for("sparkx-i7").map(|(id, _)| id).as_deref(), Some("creality/sparkx-i7"));
     // the X switch is on the tool head, whose chip's own firmware copies it onto the line to the mainboard: today's
-    // runtime puts it at the switch ("via_read": "switch"); read at the line's far end without that, as the Hi's
+    // runtime puts it at the switch ("via_read": "switch"); read at the line's far end without that
     let d = |t: &str| lowered_with(t, None, &i7_fw());
     assert_eq!(out.description["axes"][0]["stop"], json!("1:PB3"));
     let far = d(&text.replace(", \"via_read\": \"switch\"", "").replace("\"via_read\": \"switch\"", "\"pressed\": \"high\""));

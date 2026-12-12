@@ -32,7 +32,7 @@
     {
       "step": "0:PB10",
       "dir": "0:PB9",
-      "stop": "0:PC7",
+      "stop": "1:PB0",
       "dir_low_is_up": true,
       "steps_per_mm": 80.0,
       "driver": -1,
@@ -233,6 +233,7 @@
     "chip \"bed_mcu\" has no firmware in the package: the firmware of \"nozzle_mcu\" runs in its place",
     "heaters: 60 W hotend, 800 W mains bed on 220 V",
     "how stiff the nozzle's pressure sensor is: 450000 per mm",
+    "the X end switch is on the tool head (1:PB0), copied to the mainboard by the tool head's chip; it reads low when pressed",
     "where the filament cutter's lever stands: X 283.85 mm",
     "where the Z limit switches trip: 300 mm",
     "speed signal 1:PA9 belongs to the fan switched by 1:PB7",
