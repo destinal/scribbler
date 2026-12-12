@@ -251,7 +251,8 @@ fn tap_chip(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, name: &st
 /// written when it changes, with a "tool" line for the carried head's filament and its colour.
 fn record_motion(from: Endpoint, log: std::path::PathBuf, id: String) {
     std::thread::spawn(move || {
-        let Ok(mut out) = File::create(&log) else { return };
+        // (after what earlier runs laid: motion::kept)
+        let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(&log) else { return };
         // the filament that reaches the nozzle, as "tool" lines between the axes' (motion.rs)
         let link = log.with_file_name(crate::cfs::LINK);
         // (a printer with one head and no boxes of its own: what an attached box routed to it brings, world.feed0)
@@ -577,6 +578,16 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
     crate::probes::fit(m, &mut desc); // bed probes the user attached (`attach ID bltouch` ...)
     crate::attach::fit(m, &mut desc, run); // the heads boxes the user attached can feed (`attach ID cfs feeds=t0`)
     crate::simchips::mark_loaders(&mut desc, &m.model()); // what each chip's boot loader calls itself, where the model says
+
+    // The head stays where it was when the printer was switched off or lost its power (where the last run's motion.log
+    // left it, kept by the printer's start: motion::HEAD_FILE): a start begins there, not over the bed's middle 20 mm up again.
+    // (Before 2026-12-12 it did: a power-loss resume, which trusts the height it saved, then went on printing 20 mm
+    // above the part.) A printer never run yet starts as its description says.
+    // (the emulators started again within this run - the board's own reboot - find this run's motion.log still there)
+    let kept = std::fs::read(m.dir.join(crate::motion::HEAD_FILE)).ok().and_then(|b| serde_json::from_slice::<[f64; 3]>(&b).ok());
+    if let Some(p) = crate::motion::last_place(&run.join("motion.log")).or(kept).filter(|p| p.iter().all(|v| v.is_finite())) {
+        desc["start"] = serde_json::json!(p);
+    }
     std::fs::write(run.join("printer.json"), serde_json::to_vec_pretty(&desc)?)?;
     crate::bootimage::record_start(m, run); // the boot image this run starts, for the launcher's note
     crate::diskimage::record_start(m, run); // how this run uses its disk image (status's disk "run")
@@ -1348,18 +1359,9 @@ fn start(
     // made anew. An emulator keeps the clock file it opened; a new one under it and the two
     // would no longer slow down together.
     // ("world.lines": a chip's reset and boot pin as the board drives them, scribbler_chip_lines.h)
-    // ("bed-cleared": where motion.log was when the bed was cleared - a new motion.log, a bed with nothing laid yet)
-    for f in [
-        "world",
-        "world.lines",
-        "world.swd",
-        "clock",
-        "motion.log",
-        crate::bedclear::MARK,
-        crate::cfs::LINK,
-        crate::adblink::STATE_FILE,
-        STOPPING,
-    ] {
+    // (motion.log and "bed-cleared" stay: the plastic laid stays on the bed - the printer's start kept what was there,
+    // motion::kept - and the record goes on after it)
+    for f in ["world", "world.lines", "world.swd", "clock", crate::cfs::LINK, crate::adblink::STATE_FILE, STOPPING] {
         let _ = std::fs::remove_file(run.join(f));
     }
     // ... and the last run's sounds

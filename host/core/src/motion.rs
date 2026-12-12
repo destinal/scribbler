@@ -56,6 +56,49 @@ const FLOW_MM: f64 = 6.0;
 /// Pulled back further than this below the furthest, a filament has been unloaded: the next one starts afresh.
 const UNLOADED: f64 = 30.0;
 
+/// Most of a record kept from one start to the next, bytes (about 10 large prints).
+const KEPT_MAX: u64 = 64 << 20;
+
+/// What a start keeps of the run folder's record (motion.log): the plastic on the bed stays there
+/// when the printer is switched off and on, or loses its power, until the bed is cleared (`bedclear`) -
+/// so the record from the last clear on (at most KEPT_MAX of its end). None: nothing to keep.
+pub fn kept(run: &std::path::Path) -> Option<Vec<u8>> {
+    let path = run.join("motion.log");
+    let len = std::fs::metadata(&path).ok()?.len();
+    let from = crate::bedclear::motion_mark(run).map(|(_, at)| at).unwrap_or(0).max(len.saturating_sub(KEPT_MAX));
+    if from >= len {
+        return None;
+    }
+    let mut f = File::open(&path).ok()?;
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut data = Vec::new();
+    f.read_to_end(&mut data).ok()?;
+    // (from a whole line on)
+    let start = if from == 0 { 0 } else { data.iter().position(|b| *b == b'\n').map_or(data.len(), |i| i + 1) };
+    Some(data.split_off(start))
+}
+
+/// The file in a printer's folder that keeps where its last run left the head: [x, y, z] (`last_place`).
+pub const HEAD_FILE: &str = "head-place.json";
+
+/// Where the head was at the end of a record (its last axes' line): x, y, z in mm. A printer's head
+/// stays where it was when the printer is switched off or loses its power - the motors stop, the
+/// lead screws hold - so the next start begins there (`runner`). None: no record, or none of the
+/// axes in it.
+pub fn last_place(path: &std::path::Path) -> Option<[f64; 3]> {
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(16 << 10))).ok()?;
+    let mut tail = Vec::new();
+    f.read_to_end(&mut tail).ok()?;
+    let text = String::from_utf8_lossy(&tail);
+    // (the last whole line of seven numbers: an axes' line; the first piece may be cut, the last unfinished)
+    text.lines().rev().filter(|l| !text.ends_with(*l) || text.ends_with('\n')).find_map(|l| {
+        let v: Vec<f64> = l.split_whitespace().map_while(|w| w.parse().ok()).collect();
+        (v.len() == 7 && l.split_whitespace().count() == 7 && v[1..4].iter().all(|x| x.is_finite())).then(|| [v[1], v[2], v[3]])
+    })
+}
+
 pub struct Model {
     path: PathBuf,
     offset: u64,
@@ -293,8 +336,13 @@ impl Model {
             return;
         };
         if p[0] < last[0] {
-            // the emulator started again
-            self.clear();
+            // the emulator started again (the printer switched off and on, its power cut): what was laid stays on the
+            // bed; the head goes on from where the new run says it is, its extruder counted from 0 again
+            self.end_purge();
+            self.end_run();
+            self.laid = false;
+            self.held = None;
+            self.stood = false;
             self.e_max = Some(p[4]);
             return;
         }
@@ -427,6 +475,37 @@ pub fn head_colours(objects: &serde_json::Value) -> Vec<Option<u32>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plastic_laid_stays_on_the_bed_when_the_printer_starts_again() {
+        let mut m = super::Model::new(std::path::PathBuf::from("motion.log"));
+        for (i, x) in [0.0, 5.0, 10.0, 15.0, 20.0].iter().enumerate() {
+            m.line(&format!("{} {x} 10 0.2 {} 210 60", 1000 + i * 4, i as f64 * 0.3));
+        }
+        // the power cut: a new run's lines, its time and its extruder counted from 0 again, after them
+        m.line("1000 110 112.5 0.2 0 24 24");
+        m.line("1004 110 112.5 0.2 0 24 24");
+        assert!(!m.strands.is_empty(), "the strand laid before the restart is gone");
+        assert_eq!(m.epoch, 0);
+        let laid = m.strands.len();
+        m.line("1008 115 112.5 0.4 0.3 210 60");
+        m.line("1012 120 112.5 0.4 0.6 210 60");
+        m.line("1016 120 112.5 0.4 0.6 210 60");
+        assert!(m.strands.len() + m.run.iter().count() > laid);
+    }
+
+    #[test]
+    fn the_head_is_where_the_record_left_it() {
+        let dir = std::env::temp_dir().join(format!("scribbler-last-place-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("motion.log");
+        assert_eq!(super::last_place(&p), None);
+        std::fs::write(&p, "1004 110.000 112.500 20.000 0.000 24.0 24.0\ntool 1500 1 ff8800\n2004 104.250 98.000 0.420 12.500 210.0 60.0\nhead 2005 0 -1\n3004 104.2").unwrap();
+        assert_eq!(super::last_place(&p), Some([104.25, 98.0, 0.42]));
+        std::fs::write(&p, "tool 1500 1 ff8800\n").unwrap();
+        assert_eq!(super::last_place(&p), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
     use serde_json::json;
 

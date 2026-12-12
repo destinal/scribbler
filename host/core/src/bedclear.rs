@@ -6,7 +6,7 @@
 //! - the run directory's `bed-cleared`: "STAMP OFFSET" - motion.log's length when the bed was
 //!   cleared (STAMP: when, ms since 1970, so that each clear is told from the one before). A picture
 //!   of the record (motion::Model) forgets the plastic laid before OFFSET; what is laid after it (the
-//!   next print) shows. Gone at the printer's next start, with motion.log (runner.rs).
+//!   next print) shows. A start keeps motion.log from OFFSET on, and this mark goes (motion::kept).
 //! - the printer folder's `plastic-cleared`: the simulated plastic's recording (plastic.rs `last`)
 //!   that was on the bed; that recording is not drawn (gui/plastic.h) until another one starts.
 //!   Kept across starts: the part stays off the bed.

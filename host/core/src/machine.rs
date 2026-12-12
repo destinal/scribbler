@@ -1239,8 +1239,17 @@ impl Machine {
             note = Some(note.into_iter().chain(lines).collect::<Vec<_>>().join("\n"));
         }
         let run = self.run_dir();
+        // where the last run left the head (its motion.log goes with the run's folder): this start begins there (runner)
+        if let Some(p) = crate::motion::last_place(&run.join("motion.log")) {
+            let _ = std::fs::write(self.dir.join(crate::motion::HEAD_FILE), serde_json::to_vec(&p)?);
+        }
+        // ... and the plastic laid on the bed stays there: the record from the last clear of the bed on (motion::kept)
+        let laid = crate::motion::kept(&run);
         let _ = std::fs::remove_dir_all(&run);
         std::fs::create_dir_all(&run)?;
+        if let Some(laid) = laid {
+            let _ = std::fs::write(run.join("motion.log"), laid);
+        }
         let log_path = self.dir.join("launch.log");
         let mut log = std::fs::File::create(&log_path)?;
         if let Some(n) = &note {
