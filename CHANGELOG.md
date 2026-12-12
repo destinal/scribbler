@@ -2,6 +2,10 @@
 
 What changed in each release of scribbler, newest first.
 
+## Unreleased
+
+- **OpenAMS (first part, the generic Raspberry Pi 3 printer):** `scribbler attach ID cortex-bridge ams=ams-2-pro,ams-ht` plugs a simulated Cortex Bridge into a free USB socket, with up to four Bambu Lab AMS units behind it (AMS 1, AMS 2 Pro, AMS HT; one AMS 2 Pro with four tagged PLA spools by default). The printer sees the bridge as a real one running OpenAMS's lab firmware, and OpenAMS's own installer, relay and Klipper plugin work with it unchanged: each AMS gets its /dev/oams port and is a Klipper MCU of its own. Spools go in with `scribbler control ID ams1a=pla/E53935/80/bambu:GFA00`. Not yet: filament moving through the path to the head (loads time out), drying, the Hardware page and a view of the units. Each AMS's dictionary is our own, built from OpenAMS's published contract, because no real bridge's was available.
+
 ## 0.1.30 - 2026-12-12
 
 - **Testing phase correction: planted motor errors that change with speed and direction.** A resonance profile's motor error can now say where it comes from, because that decides how it changes: the driver's own waveform (the same at every speed, as before and still the default), a torque tied to the rotor such as detent (it follows the load angle, so its phase moves with speed and differs between directions, and it grows as the current falls), or the back-EMF (it grows with speed and changes sign with direction). The motor's friction, drag, back-EMF corner speed and current-loop delay go in a `motors` block, and a measured table per speed and direction can be planted instead. `tools/fsx.py kat` checks the head's true motion against the same model (docs/accelerometers.md, "Errors that change with speed and direction").

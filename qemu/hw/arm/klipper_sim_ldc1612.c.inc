@@ -92,7 +92,7 @@ static KsFamily ks_family_ldc1612;
 /* ---- the I2C buses ---- */
 
 /* the dictionary's i2c_bus enumeration and the config's BUS_PINS_<name>, as the dictionary is read (the family's dict hook) */
-static void ks_i2c_leaf(KSim *k, int depth, char key[4][192], int index, const char *text, bool is_string)
+static void ks_i2c_leaf(KSim *k, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string)
 {
     KsI2cBuses *b = ks_i2c_buses(k);
     const char *name;

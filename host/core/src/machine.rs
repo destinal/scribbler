@@ -1668,6 +1668,8 @@ impl Machine {
         }
         // ... and for the boxes the user attached (`attach`): to their bus or their emulator
         let words = crate::attach::control(self, &words)?;
+        // ... and for a Cortex Bridge's AMS units (`attach ID cortex-bridge`)
+        let words = crate::openams::control(self, &words)?;
         if words.trim().is_empty() {
             return Ok(());
         }

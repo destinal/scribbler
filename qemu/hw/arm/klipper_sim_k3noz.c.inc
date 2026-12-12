@@ -678,7 +678,7 @@ static void ks_restore_imu_regs(KSim *k, const int64_t *a, const uint8_t *data, 
 
 /* ---- the family ---- */
 
-static void ks_k3noz_dict(KSim *k, int depth, char key[4][192], int index, const char *text, bool is_string)
+static void ks_k3noz_dict(KSim *k, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string)
 {
     if (depth == 2 && !strcmp(key[0], "output") && !strcmp(key[1], "lxk-0004") && !is_string) {
         ks_k3noz(k)->have_lxk = true;

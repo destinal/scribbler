@@ -83,7 +83,7 @@ static void ks_stubs_bad(KsStubs *s, const char *fmt, ...)
     }
 }
 
-static void ks_stubs_leaf(void *ctx, int depth, char key[4][192], int index, const char *text, bool is_string)
+static void ks_stubs_leaf(void *ctx, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string)
 {
     KsStubs *s = ctx;
     KsStub *st;

@@ -44,6 +44,7 @@
 #define KS_OIDS         128
 #define KS_BLOCK_MAX    64
 #define KS_NAME         48
+#define KS_JSON_TEXT    384             /* a key or value of the dictionary at most (a format of the OpenAMS family is 280 long) */
 
 typedef struct KSim KSim;
 typedef struct KsObj KsObj;              /* (also below: the families' hooks take one) */
@@ -162,7 +163,7 @@ typedef struct KsFamily {
     /* the rest is optional, given by name after INIT: KSIM_REGISTER(thing, cmds, rsps, init, .start = ks_thing_start) */
     size_t state_size;                  /* what the family keeps of a chip: KS_STATE(k, name), zeroed before the dictionary is read */
     /* every value of the dictionary that is not itself an object, with the keys that lead to it (see KsJson) */
-    void (*dict)(KSim *k, int depth, char key[4][192], int index, const char *text, bool is_string);
+    void (*dict)(KSim *k, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string);
     void (*start)(KSim *k);             /* the chip starts, and starts again after a reset (its timers are gone) */
     void (*shutdown)(KSim *k);          /* the chip shuts down (after every oid's stop) */
     int (*pin)(KSim *k, int pin);       /* an end switch's pin that is the firmware's own, not the board's: its level; -1: not one */
@@ -377,6 +378,7 @@ struct KSim {
     } pins[48];
     int npins;
     char initial_pins[128];
+    const uint8_t *arg_bytes[KS_ARGS];  /* the command being run: each argument of bytes, in the handler's order (its count is in a[]) */
     const char *doing;                  /* the command being run */
     const KsCmdSlot *cur;               /* ... its slot */
     struct KsStubs *stubs;              /* the stubs file given with the dictionary (klipper_sim_stubs.c.inc); NULL: none */
@@ -693,6 +695,42 @@ static void ks_send_slot(KSim *k, const KsRspSlot *r, const int64_t *v, const ui
 
 #define KS_SEND(k, which, ...) ks_send(k, which, (const int64_t[]){ __VA_ARGS__ }, NULL, 0)
 
+/* a response with more than one argument of bytes: bytes[j] is the j-th argument's (in the order of its format), v[j] its count */
+static void ks_send_bytes(KSim *k, const KsRsp *which, const int64_t *v, const uint8_t *const *bytes)
+{
+    const KsRspSlot *r = ks_rsp_slot(k, which);
+    uint8_t m[KS_BLOCK_MAX + 16];
+    int n, i;
+
+    if (!r->have) {
+        ks_send(k, which, v, NULL, 0);          /* (says what is missing) */
+        return;
+    }
+    n = ks_put_vlq(m, r->id);
+    for (i = 0; i < r->nargs; i++) {
+        int j = r->from[i];
+
+        if (r->type[i] == 's') {
+            int len = j >= 0 ? (int)v[j] : 0;
+
+            if (n + 1 + len > KS_BLOCK_MAX - 5) {
+                len = KS_BLOCK_MAX - 5 - n - 1;
+            }
+            m[n++] = len;
+            if (len > 0) {
+                memcpy(m + n, bytes[j], len);
+            }
+            n += len;
+        } else {
+            if (n + 5 > KS_BLOCK_MAX - 5) {
+                return;
+            }
+            n += ks_put_vlq(m + n, j >= 0 ? v[j] : 0);
+        }
+    }
+    ks_send_block(k, m, n);
+}
+
 static int ks_string_id(KSim *k, const char *text)
 {
     int i;
@@ -912,6 +950,30 @@ static void ks_obj_free(KsObj *o)
     }
     free(o->x);
     free(o);
+}
+
+/*
+ * Klipper's config_reset, for a family whose firmware has it (klipper_sim_oams.c.inc): what was
+ * configured is gone - the oids, the CRC, the move queue's count - and a shutdown is cleared.  The
+ * line (its sequence) and the clock go on, as in the firmware, which does not restart.
+ */
+static void ks_config_clear(KSim *k)
+{
+    int i;
+
+    for (i = 0; i < k->noid; i++) {
+        if (k->oid[i]) {
+            ks_obj_stop(k, k->oid[i]);
+            ks_obj_free(k->oid[i]);
+        }
+    }
+    free(k->oid);
+    k->oid = NULL;
+    k->noid = 0;
+    k->configured = k->shutdown = false;
+    k->crc = 0;
+    k->moves = k->move_count = 0;
+    k->error[0] = 0;
 }
 
 /* ---- the basics ---- */
@@ -1820,8 +1882,8 @@ static const KsRsp *ks_rsp_at(int n)
  */
 typedef struct KsJson {
     const char *p, *end;
-    char key[4][192];
-    void (*leaf)(void *ctx, int depth, char key[4][192], int index, const char *text, bool is_string);
+    char key[4][KS_JSON_TEXT];
+    void (*leaf)(void *ctx, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string);
     void *ctx;
     bool bad;
 } KsJson;
@@ -1868,7 +1930,7 @@ static bool ks_json_string(KsJson *j, char *out, size_t size)
 
 static void ks_json_value(KsJson *j, int depth, int index)
 {
-    char text[192];
+    char text[KS_JSON_TEXT];
 
     ks_json_space(j);
     if (j->p >= j->end || j->bad) {
@@ -1878,7 +1940,7 @@ static void ks_json_value(KsJson *j, int depth, int index)
     if (*j->p == '{') {
         j->p++;
         for (;;) {
-            char key[192];
+            char key[KS_JSON_TEXT];
 
             ks_json_space(j);
             if (j->p < j->end && *j->p == '}') {
@@ -2051,7 +2113,7 @@ static bool ks_cmd_bind(KsCmdSlot *slot, const char *format, KsStubs *stubs)
     return ks_stub_bind(stubs, slot, names);
 }
 
-static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, const char *text, bool is_string)
+static void ks_dict_leaf(void *ctx, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string)
 {
     KSim *k = ctx;
     int f;
@@ -2145,7 +2207,7 @@ typedef struct KsAugment {
     KsStubs *stubs;
 } KsAugment;
 
-static void ks_augment_leaf(void *ctx, int depth, char key[4][192], int index, const char *text, bool is_string)
+static void ks_augment_leaf(void *ctx, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string)
 {
     KsAugment *g = ctx;
 
@@ -2449,6 +2511,9 @@ static void ks_message(KSim *k, const uint8_t *m, int len, int *i)
             data = m + *i + 1;
             *i += 1 + dlen;
             v = dlen;
+            if (c->to[n] >= 0) {
+                k->arg_bytes[c->to[n]] = data;
+            }
         } else if (!ks_get_vlq(m, len, i, &v)) {
             ks_shutdown(k, "Command parser error");
             *i = len;

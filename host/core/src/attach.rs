@@ -108,6 +108,7 @@ pub fn name_taken(m: &Machine, name: &str) -> bool {
     stored(m, "adapters").iter().chain(stored(m, "units").iter()).any(|x| text(x, "name") == name)
         || crate::webcam::all(m).iter().any(|x| text(x, "name") == name)
         || crate::buffers::stored(m).iter().any(|x| text(x, "name") == name)
+        || name == crate::openams::NAME
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -743,6 +744,9 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
     if crate::buffers::is_buffer(what) {
         return crate::buffers::attach(m, words, say);
     }
+    if crate::openams::is_bridge(what) {
+        return crate::openams::attach(m, words, say);
+    }
     let cat = catalogue();
     let option = |key: &str| words.iter().find_map(|a| a.strip_prefix(key).and_then(|v| v.strip_prefix('=')));
     let force = words.contains(&"force");
@@ -1206,6 +1210,9 @@ pub fn detach(m: &mut Machine, name: &str, say: &dyn Fn(&str)) -> Result<Value> 
     if let Some(b) = crate::buffers::detach(m, name, say)? {
         return Ok(b);
     }
+    if let Some(b) = crate::openams::detach(m, name, say)? {
+        return Ok(b);
+    }
     let (mut adapters, mut units) = (stored(m, "adapters"), stored(m, "units"));
     if let Some(i) = adapters.iter().position(|a| text(a, "name") == name) {
         let gone = adapters.remove(i);
@@ -1463,6 +1470,7 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
         out.extend(crate::probes::tree_lines(&t["probes"]));
         out.extend(crate::webcam::tree_lines(&t["cameras"]));
         out.extend(crate::buffers::tree_lines(&t["buffers"]));
+        out.extend(crate::openams::tree_lines(m));
         return out;
     }
     for s in sticks["sticks"].as_array().into_iter().flatten() {
@@ -1663,6 +1671,7 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
     out.extend(crate::probes::tree_lines(&t["probes"]));
     out.extend(crate::webcam::tree_lines(&t["cameras"]));
     out.extend(crate::buffers::tree_lines(&t["buffers"]));
+    out.extend(crate::openams::tree_lines(m));
     out
 }
 
@@ -1732,6 +1741,7 @@ pub fn catalogue_lines() -> Vec<String> {
     out.extend(crate::probes::catalogue_lines());
     out.extend(crate::webcam::catalogue_lines());
     out.extend(crate::buffers::catalogue_lines());
+    out.extend(crate::openams::catalogue_lines());
     out
 }
 

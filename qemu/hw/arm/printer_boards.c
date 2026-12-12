@@ -14806,5 +14806,6 @@ static const TypeInfo boards_types[] = {
 DEFINE_TYPES(boards_types)
 
 #include "host_accel.c.inc"
+#include "cortex_bridge.c.inc"         /* OpenAMS's Cortex Bridge: a USB device with up to four AMS units, simulated chips of the engine above */
 
 #endif  /* PRINTER_BOARDS_TEST */

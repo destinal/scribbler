@@ -79,7 +79,7 @@ static struct {
     int differences;
 } R;
 
-static void r_fmt_leaf(void *ctx, int depth, char key[4][192], int index, const char *text, bool is_string)
+static void r_fmt_leaf(void *ctx, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string)
 {
     if (depth == 2 && (!strcmp(key[0], "responses") || !strcmp(key[0], "output")) && !is_string) {
         int id = atoi(text);

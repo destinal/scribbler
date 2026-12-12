@@ -1637,6 +1637,8 @@ fn start(
     args.extend(crate::attach::start_args(m, &m.board()?, run, ends, &|l| eprintln!("{l}")));
     crate::webcam::serve(m, ends); // the cameras' socket (webcam.rs): pictures only while one is read
     args.extend(crate::webcam::start_args(m, ends, &|l| eprintln!("{l}")));
+    // OpenAMS's Cortex Bridge (`attach ID cortex-bridge`): in the first USB socket the chips leave free
+    args.extend(crate::openams::start_args(m, run, chips.iter().filter(|c| c.usb).count(), &|l| eprintln!("{l}")));
     if composite.is_some() {
         crate::composite::check_bus(&m.board()?, &args)?;
     }

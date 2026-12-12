@@ -28,6 +28,7 @@ pub mod doctor;
 pub mod extlinux;
 pub mod nano;
 pub mod ocfs;
+pub mod openams;
 pub mod os_choice;
 pub mod probes;
 pub mod redact;

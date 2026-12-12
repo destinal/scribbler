@@ -521,7 +521,7 @@ static bool kc5_has(KSim *k, const char *name)
 }
 
 /* the builds' own constants: C5_MAINBOARD_STEP_BOTH_EDGE (the mainboard's virtual step pins), C5_EBOARD_TMC_UART (the eBoard) */
-static void ks_c5_constant(KSim *k, int depth, char key[4][192], int index, const char *text, bool is_string)
+static void ks_c5_constant(KSim *k, int depth, char key[4][KS_JSON_TEXT], int index, const char *text, bool is_string)
 {
     const char *name = key[1];
 

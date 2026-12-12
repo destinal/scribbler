@@ -31,6 +31,7 @@ trivial command without writing any C.
 | `klipper_sim_limitpos.c.inc` | Creality's `limit_pos_detect` (the i7's cutter calibration): one motor stepped by the chip until a pin changes. |
 | `klipper_sim_k3.c.inc` | Creality's K3 mainboard (a GD32H737 that drives X, Y and Z itself with GigaDevice's motor library): the long `config_mclib`, each motor's stall flag read as its end switch, the IMU homing's wire to the tool head (`arm_imu_home_motion`), step counts and a pin's level for the cutter and the feed unit. Not modelled: the eddy scans of the nozzle offset calibration (`eddy_xy_*`), `query_current`. |
 | `klipper_sim_k3noz.c.inc` | Creality's K3 tool head (a GD32F303): its LSM6DSOE accelerometer and gyroscope read and packed as the firmware does (`lsm6dsoe_data`), and the IMU homing's recording - the wire from the mainboard watched by the pin hook (`.seen`), the sensor's queue held, drained into a ring of 256, read back by `query_lsm6dsoe_home_stream_*`. Not modelled: its software UART, `z_align`. |
+| `klipper_sim_oams.c.inc` | OpenAMS's unit protocol (contract C1): each Bambu Lab AMS behind a Cortex Bridge (`cortex_bridge.c.inc`, a USB device of the board's emulator) is a chip of this family. Its dictionary is our own, made by the family (`ks_oams_dictionary()`), not read from a firmware file. Also Klipper's `config_reset`, for every chip. |
 | `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |
 
 Two files are about how bytes travel, not about commands, and register nothing:
