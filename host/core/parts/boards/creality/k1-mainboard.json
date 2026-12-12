@@ -1,9 +1,10 @@
 {
   "schema": "board",
   "id": "creality/k1-mainboard",
-  "rev": 2,
+  "rev": 3,
   "changes": {
-    "2": "Motor drivers: X, Y and Z now answer at the same address as on the real board (3), as the stock printer.cfg expects"
+    "2": "Motor drivers: X, Y and Z now answer at the same address as on the real board (3), as the stock printer.cfg expects",
+    "3": "The chip's boot loader is named (Creality's mcu0_120_G32): the chip starts in it on any host board, so the board can run on its own, wired to another computer"
   },
   "name": "K1 family mainboard chip (CR4CU220812S12 board)",
   "about": "The K1 family's motion chip on the mainboard with the X2000E: drivers on UART, bed heater, fans.",
@@ -13,7 +14,8 @@
       "family": "gd32f303",
       "firmware": {
         "stock": "mcu0_"
-      }
+      },
+      "loader": "mcu0_120_G32"
     }
   ],
   "fits": [
@@ -91,7 +93,8 @@
       "type": "uart",
       "role": "device",
       "baud": 230400,
-      "label": "functional"
+      "label": "functional",
+      "note": "the chip's serial line (USART1, PA2/PA3) to the printer's computer: the X2000E's ttyS7 in the K1, or another computer's serial port when the board runs on its own (a Raspberry Pi's header UART, or a USB-serial adapter). Creality's loader listens on it at 115200 baud for 16 s after a reset; Creality's program and Klipper built for the board talk at 230400"
     },
     "X_MOTOR": {
       "type": "coils",

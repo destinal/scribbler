@@ -34,18 +34,19 @@ fn hex(s: &str, digits: usize) -> bool {
     s.len() == digits && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// The number in a device name that Klipper's USB serial gives (`usb-Klipper_FAMILY_<24 hex digits>-if00`).
+/// The number in a device name that Klipper's USB serial gives (`usb-Klipper_FAMILY_<24 hex digits>-if00`; an
+/// RP2040's has 16, its flash chip's unique id).
 pub fn uid_of_device(device: &str) -> Option<String> {
     let rest = device.strip_prefix("/dev/serial/by-id/usb-Klipper_")?;
     let id = rest.rsplit_once('_')?.1.split('-').next()?;
-    hex(id, 24).then(|| id.to_ascii_uppercase())
+    (hex(id, 24) || hex(id, 16)).then(|| id.to_ascii_uppercase())
 }
 
 /// A chip entry's "uid" and "canbus_uuid" (`boards.B.chips.C`), into chip `i`.
 pub(super) fn chip_keys(r: &mut Reading, cpath: &str, c: &Value, i: Option<usize>) {
     match &c["uid"] {
         Value::Null => {}
-        Value::String(s) if hex(s, 24) => {
+        Value::String(s) if hex(s, 24) || hex(s, 16) => {
             if let Some(i) = i {
                 r.chips[i].uid = Some(s.to_ascii_uppercase());
             }
@@ -53,7 +54,7 @@ pub(super) fn chip_keys(r: &mut Reading, cpath: &str, c: &Value, i: Option<usize
         other => r.error(
             &format!("{cpath}.uid"),
             format!(
-                "a chip's \"uid\" is its serial number, 24 hex digits (the number in /dev/serial/by-id/usb-Klipper_..._<number>-if00), not {}",
+                "a chip's \"uid\" is its serial number, 24 hex digits (16 for an RP2040: the number in /dev/serial/by-id/usb-Klipper_..._<number>-if00), not {}",
                 super::jsonc::compact(other)
             ),
         ),

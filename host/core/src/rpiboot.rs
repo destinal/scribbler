@@ -1,5 +1,5 @@
 //! A Raspberry Pi's SD card, started as its VideoCore firmware would start it (boards.json image kind
-//! "rpi-card": the Raspberry Pi 3 Model B, qemu/hw/arm/raspi3b_scribbler.c).
+//! "rpi-card": the Raspberry Pi 3 Model B and the Zero 2 W, qemu/hw/arm/raspi3b_scribbler.c).
 //!
 //! The firmware (bootcode.bin, start.elf) is not run: QEMU has no VideoCore. What it does before Linux
 //! starts is done here and in the machine, at every start, from the card as the printer left it - so a
@@ -7,8 +7,8 @@
 //! new disk ID and rewrites cmdline.txt; an `apt` upgrade brings a new kernel) starts as it would on
 //! the board:
 //!
-//! - config.txt is read with its sections ([all], [pi3] and the other board filters: those for a Pi 3
-//!   Model B apply, the others do not; `include` files): kernel, arm_64bit, initramfs / auto_initramfs,
+//! - config.txt is read with its sections ([all], [pi3] and the other board filters: those of the board
+//!   apply - a Pi 3 Model B's, or a Zero 2 W's ([pi0], [pi0w], [pi02]) - the others do not; `include` files): kernel, arm_64bit, initramfs / auto_initramfs,
 //!   device_tree, os_prefix, overlay_prefix, cmdline, dtoverlay (with its parameters, and the dtparam
 //!   lines that follow it - a parameter the overlay has not is the base tree's: the machine does that),
 //!   dtparam, gpu_mem / gpu_mem_1024, enable_uart;
@@ -38,8 +38,10 @@ pub const DTB: &str = "boot/board.dtb";
 pub const PLAN: &str = "boot/firmware.txt";
 pub const APPEND: &str = "boot/append.txt";
 
-/// The Raspberry Pi 3 Model B, as the firmware knows it.
+/// A Raspberry Pi, as the firmware knows it.
 pub struct Pi {
+    /// the board's machine (boards.json "machine")
+    pub machine: &'static str,
     /// config.txt's board filters that are this board's
     pub filters: &'static [&'static str],
     pub device_tree: &'static str,
@@ -47,16 +49,38 @@ pub struct Pi {
     pub model: &'static str,
     pub ram_mib: u32,
     pub gpu_mem_default: u32,
+    /// the board has the LAN9514 (its MAC address goes on the kernel's command line)
+    pub ethernet: bool,
 }
 
 pub const PI3B: Pi = Pi {
+    machine: "raspi3b-scribbler",
     filters: &["all", "pi3", "board-type=0x8", "board-type=8"],
     device_tree: "bcm2710-rpi-3-b.dtb",
     revision: 0xa02082,
     model: "Raspberry Pi 3 Model B Rev 1.2",
     ram_mib: 1024,
     gpu_mem_default: 64,
+    ethernet: true,
 };
+
+/// The Raspberry Pi Zero 2 W: config.txt's [pi0], [pi0w] and [pi02] sections are its (Raspberry Pi's
+/// documentation, "Model filters"; not [pi3]); its board type 0x12 (18).
+pub const PI02W: Pi = Pi {
+    machine: "raspi02w-scribbler",
+    filters: &["all", "pi0", "pi0w", "pi02", "board-type=0x12", "board-type=18"],
+    device_tree: "bcm2710-rpi-zero-2-w.dtb",
+    revision: 0x902120,
+    model: "Raspberry Pi Zero 2 W Rev 1.0",
+    ram_mib: 512,
+    gpu_mem_default: 64,
+    ethernet: false,
+};
+
+/// The Pi a board's machine is (the Pi 3 Model B if it is none of these).
+pub fn pi_of(machine: &str) -> &'static Pi {
+    [&PI02W].into_iter().find(|p| p.machine == machine).unwrap_or(&PI3B)
+}
 
 /// An overlay as config.txt asks for it: its name and its parameters (name, value) in order.
 #[derive(Debug, PartialEq, Clone)]
@@ -251,14 +275,15 @@ fn mac_text(mac: &[u8; 6], upper: bool) -> String {
     t.join(":")
 }
 
-/// The firmware's own beginning of the kernel's command line (a Pi 3 Model B's, with the KMS display driver).
+/// The firmware's own beginning of the kernel's command line (with the KMS display driver; the Ethernet
+/// chip's address where the board has one).
 pub fn cmdline_prefix(pi: &Pi, c: &Config, mac: &[u8; 6]) -> String {
     let arm_end = (pi.ram_mib - c.gpu_mem(pi)) as u64 * 1024 * 1024;
+    let eth = if pi.ethernet { format!("smsc95xx.macaddr={} ", mac_text(mac, true)) } else { String::new() };
     format!(
         "coherent_pool=1M 8250.nr_uarts={} snd_bcm2835.enable_headphones=0 snd_bcm2835.enable_hdmi=1 snd_bcm2835.enable_compat_alsa=0 \
-         bcm2708_fb.fbwidth=0 bcm2708_fb.fbheight=0 bcm2708_fb.fbswap=1 smsc95xx.macaddr={} vc_mem.mem_base={arm_end:#x} vc_mem.mem_size={:#x} ",
+         bcm2708_fb.fbwidth=0 bcm2708_fb.fbheight=0 bcm2708_fb.fbswap=1 {eth}vc_mem.mem_base={arm_end:#x} vc_mem.mem_size={:#x} ",
         u8::from(c.enable_uart == Some(true)),
-        mac_text(mac, true),
         (pi.ram_mib as u64) * 1024 * 1024
     )
 }
@@ -298,9 +323,8 @@ pub fn is_image(image: &Path) -> bool {
 }
 
 /// The firmware's part, before a start: kernel, RAM disk, device tree and overlays out of the card into
-/// `dir`/boot, with the plan and the command line. `id`: the printer's (its serial number).
-pub fn boot_files(image: &Path, dir: &Path, id: &str) -> Result<()> {
-    let pi = &PI3B;
+/// `dir`/boot, with the plan and the command line. `id`: the printer's (its serial number); `pi`: the board.
+pub fn boot_files(image: &Path, dir: &Path, id: &str, pi: &Pi) -> Result<()> {
     let mut boot = crate::extlinux::Boot::open(image).with_context(|| format!("{}: the card's boot partition", image.display()))?;
     let text = boot.read_file("config.txt").map_err(|_| anyhow!("the card has no config.txt on its boot partition"))?;
     let c = {
@@ -338,6 +362,46 @@ pub fn boot_files(image: &Path, dir: &Path, id: &str) -> Result<()> {
     w(&dir.join(APPEND), format!("{}{first}", cmdline_prefix(pi, &c, &mac_of(serial))).as_bytes())
 }
 
+/// The Wi-Fi networks a printer can be set up to join: scribbler's own (the emulators' access points).
+pub const WIFI_NETWORKS: [(&str, Option<&str>); 2] = [("scribbler", Some("scribbler")), ("scribbler-open", None)];
+
+/// The file of the card's boot partition cloud-init takes its network from at the first start.
+pub const NETWORK_CONFIG: &str = "network-config";
+
+/// cloud-init's network-config for a Wi-Fi network, as Raspberry Pi Imager's "OS customisation" writes
+/// it onto a card for Raspberry Pi OS trixie and the images made from it (netplan, NetworkManager).
+pub fn network_config(ssid: &str, password: Option<&str>, country: &str) -> String {
+    let ap = match password {
+        Some(p) => format!("        \"{ssid}\":\n          password: \"{p}\"\n"),
+        None => format!("        \"{ssid}\": {{}}\n"),
+    };
+    format!(
+        "# written by scribbler when the printer was made, as Raspberry Pi Imager writes it\n\
+         network:\n  version: 2\n  wifis:\n    renderer: NetworkManager\n    wlan0:\n      dhcp4: true\n\
+         \x20     regulatory-domain: \"{country}\"\n      access-points:\n{ap}      optional: true\n"
+    )
+}
+
+/// Sets up the card's Wi-Fi as Raspberry Pi Imager would, on the printer's own copy of the card:
+/// network-config on the boot partition, read by cloud-init at the system's first start. The file is
+/// written over in place (the images carry one, all comments): the rest of it is blank lines.
+pub fn imager_wifi(card: &Path, ssid: &str) -> Result<()> {
+    let password = WIFI_NETWORKS.iter().find(|(n, _)| *n == ssid).ok_or_else(|| anyhow!("no Wi-Fi network \"{ssid}\""))?.1;
+    let mut text = network_config(ssid, password, "US").into_bytes();
+    let mut boot = crate::extlinux::Boot::open(card).with_context(|| format!("{}: the card's boot partition", card.display()))?;
+    let old = boot.read_file(NETWORK_CONFIG).map_err(|_| {
+        anyhow!("the card's boot partition has no {NETWORK_CONFIG} (cloud-init's): set up its Wi-Fi the way its system says")
+    })?;
+    if text.len() > old.len() {
+        bail!("the card's {NETWORK_CONFIG} is too short ({} bytes) to be written over in place", old.len());
+    }
+    text.resize(old.len(), b'\n');
+    match boot {
+        crate::extlinux::Boot::Fat32(mut vol, _) => vol.overwrite(card, NETWORK_CONFIG, &text),
+        crate::extlinux::Boot::Fat16(_) => bail!("the card's boot partition is FAT16: only FAT32 can be written here"),
+    }
+}
+
 /// The kernel's command line `boot_files` left in the printer's directory.
 pub fn append(dir: &Path) -> String {
     std::fs::read_to_string(dir.join(APPEND)).map(|s| s.trim().to_string()).unwrap_or_default()
@@ -356,6 +420,30 @@ mod tests {
 
     fn parsed(text: &str) -> Config {
         parse(&PI3B, text, &mut |_| None)
+    }
+
+    #[test]
+    fn wifi_as_imager_writes_it() {
+        let t = network_config("scribbler", Some("scribbler"), "US");
+        assert_eq!(
+            t,
+            "# written by scribbler when the printer was made, as Raspberry Pi Imager writes it\nnetwork:\n  version: 2\n  wifis:\n\
+             \x20   renderer: NetworkManager\n    wlan0:\n      dhcp4: true\n      regulatory-domain: \"US\"\n      access-points:\n\
+             \x20       \"scribbler\":\n          password: \"scribbler\"\n      optional: true\n"
+        );
+        assert!(network_config("scribbler-open", None, "US").contains("        \"scribbler-open\": {}\n      optional: true\n"));
+    }
+
+    #[test]
+    fn mainsailos_on_a_zero_2_w() {
+        let c = parse(&PI02W, MAINSAILOS, &mut |_| None);
+        assert_eq!(c.device_tree_file(&PI02W), "bcm2710-rpi-zero-2-w.dtb");
+        assert_eq!(c.gpu_mem(&PI02W), 128, "[pi0]'s gpu_mem, not [pi3]'s");
+        let names: Vec<&str> = c.overlays.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["vc4-kms-v3d", "dwc2", "disable-bt"], "[pi02]'s dwc2, not [pi3]'s");
+        assert_eq!((pi_of("raspi02w-scribbler").revision, pi_of("raspi3b-scribbler").revision), (0x902120, 0xa02082));
+        let p = cmdline_prefix(&PI02W, &c, &[0xb8, 0x27, 0xeb, 1, 2, 3]);
+        assert!(!p.contains("smsc95xx") && p.contains("vc_mem.mem_size=0x20000000 "), "{p}");
     }
 
     #[test]

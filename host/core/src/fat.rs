@@ -848,6 +848,33 @@ impl Volume {
         out
     }
 
+    /// Writes over a file's contents in place: `data` exactly as long as the file is, into the clusters
+    /// it has (nothing else of the volume changes: no table, no folder). The volume must be whole.
+    pub fn overwrite(&mut self, image: &Path, path: &str, data: &[u8]) -> Result<()> {
+        let checked = self.check();
+        if let Some(p) = checked.problems.first() {
+            bail!("the volume is damaged: {p}");
+        }
+        let want: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(str::to_ascii_lowercase).collect();
+        let item = checked
+            .items
+            .iter()
+            .find(|i| !i.dir && i.path.iter().map(|n| n.to_ascii_lowercase()).eq(want.iter().cloned()))
+            .ok_or_else(|| anyhow!("the volume has no {path}"))?;
+        if item.size != data.len() as u64 {
+            bail!("{path} is {} bytes, not {}", item.size, data.len());
+        }
+        let mut owned = vec![false; self.fat.len()];
+        let chain = self.chain(item.first, &mut owned, item.size.div_ceil(self.cluster_bytes())).map_err(|e| anyhow!("{path}: {e}"))?;
+        let mut f = std::fs::OpenOptions::new().write(true).open(image).with_context(|| format!("{}", image.display()))?;
+        for (c, piece) in chain.iter().zip(data.chunks(self.cluster_bytes() as usize)) {
+            f.seek(SeekFrom::Start(self.offset(*c)))?;
+            f.write_all(piece)?;
+        }
+        f.sync_all()?;
+        Ok(())
+    }
+
     /// A file's contents (of an item of a `check` that found no problems).
     pub fn read(&mut self, item: &Item, to: &mut dyn Write) -> Result<()> {
         if item.dir || item.size == 0 {
@@ -882,6 +909,34 @@ mod tests {
         assert!(name_ok("a b.gcode") && !name_ok("a:b") && !name_ok("..") && !name_ok("x.") && !name_ok("a/b"));
         // 2026-12-03 12:34:56 UTC
         assert_eq!(fat_time(1_796_301_296), ((46 << 9) | (12 << 5) | 3, (12 << 11) | (34 << 5) | 28));
+    }
+
+    #[test]
+    fn a_file_written_over_in_place() {
+        let d = temp("overwrite");
+        let folder = d.join("folder");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::write(folder.join("sub/network-config"), vec![b'#'; 70_000]).unwrap();
+        std::fs::write(folder.join("other.txt"), b"other").unwrap();
+        let image = d.join("card.img");
+        build(Some(&folder), &image, MIN_SIZE, "bootfs").unwrap();
+        let new: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
+        let mut v = Volume::open(&image).unwrap();
+        assert!(v.overwrite(&image, "SUB/Network-Config", &new[..10]).is_err(), "another length is refused");
+        assert!(v.overwrite(&image, "sub/missing", &new).is_err());
+        v.overwrite(&image, "sub/network-config", &new).unwrap();
+        let mut v = Volume::open(&image).unwrap();
+        let c = v.check();
+        assert!(c.problems.is_empty(), "{:?}", c.problems);
+        let item = c.items.iter().find(|i| i.path.last().is_some_and(|n| n == "network-config")).unwrap();
+        let mut got = Vec::new();
+        v.read(item, &mut got).unwrap();
+        assert_eq!(got, new);
+        let other = c.items.iter().find(|i| i.path.last().is_some_and(|n| n == "other.txt")).unwrap();
+        got.clear();
+        v.read(other, &mut got).unwrap();
+        assert_eq!(got, b"other");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -125,18 +125,26 @@
  "rpi3": {
   "name": "Raspberry Pi 3 Model B", "soc": "Broadcom BCM2837", "family": "broadcom-bcm2837",
   "emulator": "qemu-system-aarch64", "machine": "raspi3b-scribbler",
-  "uarts": 2, "console": 0, "rotate": null, "tb_size": 1024,
+  "uarts": 2, "console": 0, "console_spare": 1, "rotate": null, "tb_size": 1024,
   "image": "rpi-card",
   "kernel": {"image": "boot/kernel.img", "dtb": "boot/board.dtb", "initrd": "boot/initrd.img", "append": ""},
   "machine_options": "world=world",
   "options": {"boot-plan": "boot/firmware.txt", "accel-desc": "printer.json"},
   "data": {"dir": "/home/pi", "mbr_partition": 2},
-  "networks": {"ethernet": {"nic": "user,model=lan9514"}},
+  "networks": {"ethernet": {"nic": "user,model=lan9514"}, "wifi": {"nic": "user,model=bcm43430"}},
   "usb": {"stick": {"bus": "usb-bus.0"}},
   "shell": null,
   "adb": {"network": true, "guest_port": 5555, "arch": "aarch64"},
   "chips": {"reconnect_ms": 500, "usb": {"bus": "usb-bus.0", "order": ["mcu"], "sockets": ["1.2", "1.3", "1.4", "1.5"]},
-            "can": {"bus": "usb-bus.0", "port": "1.5"}}
+            "can": {"bus": "usb-bus.0", "port": "1.5"}},
+  "variants": {
+   "zero2w": {
+    "name": "Raspberry Pi Zero 2 W", "soc": "Broadcom BCM2710A1 (RP3A0)", "machine": "raspi02w-scribbler",
+    "networks": {"wifi": {"nic": "user,model=bcm43430"}},
+    "wifi": {"option": "wifi", "chips": ["43436p", "43436s"]},
+    "chips": {"reconnect_ms": 500, "usb": {"bus": "usb-bus.0", "order": ["mcu"], "sockets": ["1"]}}
+   }
+  }
  },
  "creator5": {
   "name": "Creator 5 mainboard", "soc": "Ingenic X2600", "family": "ingenic-x2600",

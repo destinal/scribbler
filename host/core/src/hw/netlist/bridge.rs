@@ -440,6 +440,9 @@ pub fn not_used(m: &Machine, p: &Part) -> Vec<(String, String)> {
 /// figures a calibration finds (the file's "calibration").
 /// Err: why today's runtime cannot run this machine, one line each.
 pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) -> Result<Output, Vec<String>> {
+    // the computer's board starts every chip in Creality's loader (boards.json chips.bootloader: the K1 family's, ...)
+    let host_has_loaders =
+        m.host.as_ref().and_then(|(b, v)| crate::board::Board::of(b, v.as_deref())).is_some_and(|b| b.chips_bootloader());
     let mut refused: Vec<String> = Vec::new();
     let mut out = Output::default();
     let mut d = Map::new();
@@ -548,6 +551,11 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             // (the crystal that clocks it, where the board says: an emulated STM32F4 runs from it)
             if let Some(hz) = c.crystal_hz {
                 e.insert("crystal_hz".into(), json!(hz));
+            }
+            // (Creality's loader in front of its program, where the board says: the chip starts in it on a computer whose
+            // board does not already put that loader in front of all its chips - a K1 mainboard on a Raspberry Pi)
+            if let Some(id) = c.loader.as_ref().filter(|_| !host_has_loaders) {
+                e.insert("loader".into(), json!(id));
             }
             // how Klipper tells the chip on USB or CAN (after its firmware, as cfg.rs writes it)
             super::identity::lower(c, firmware_file.as_deref(), &mut e, &mut out.from_firmware);

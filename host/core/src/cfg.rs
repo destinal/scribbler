@@ -358,7 +358,15 @@ impl<'a> Printer<'a> {
         };
         let i = self.mcus.iter().position(|m| m == mcu)?;
         let t = self.aliases.get(&(mcu.to_string(), t.to_string())).map(String::as_str).unwrap_or(t);
-        let ok = if self.h737.contains(mcu) { re(&WIDE, r"^P[A-HJK]\d+$").is_match(t) } else { re(&PIN, r"^P[A-G]\d+$").is_match(t) };
+        static GPIO: OnceLock<Regex> = OnceLock::new();
+        let ok = if self.h737.contains(mcu) {
+            re(&WIDE, r"^P[A-HJK]\d+$").is_match(t)
+        } else if self.generic.get(mcu).is_some_and(|f| *f == "rp2040") {
+            // (an RP2040's pins are gpio0 to gpio29, as Klipper and the emulator name them)
+            re(&GPIO, r"^gpio([0-9]|[12][0-9])$").is_match(t)
+        } else {
+            re(&PIN, r"^P[A-G]\d+$").is_match(t)
+        };
         ok.then(|| format!("{i}:{t}"))
     }
 
@@ -663,7 +671,7 @@ pub fn describe(path: &Path, fw: Option<&Path>) -> Result<(Value, Vec<String>)> 
 /// F5's generic boards' chip families (the library's chip files ST's parts have) by the MCU a firmware's dictionary
 /// names ("stm32f446xx").
 pub(crate) fn generic_family(mcu: &str) -> Option<&'static str> {
-    ["stm32f446", "stm32g0b1", "stm32f401"].into_iter().find(|f| mcu.starts_with(f))
+    ["stm32f446", "stm32g0b1", "stm32f401", "rp2040"].into_iter().find(|f| mcu.starts_with(f))
 }
 
 /// A generic printer's chip as its printer.cfg knows it (F5): its canbus_uuid on CAN; on USB, the number in its
@@ -685,7 +693,8 @@ fn generic_identity(m: &mut Map<String, Value>, section: Option<&Section>, dict:
     let uid = get("serial")
         .and_then(|s| s.strip_prefix("/dev/serial/by-id/usb-Klipper_").map(str::to_string))
         .and_then(|rest| rest.rsplit_once('_').map(|(_, id)| id.split('-').next().unwrap_or("").to_string()))
-        .filter(|id| id.len() == 24 && id.chars().all(|c| c.is_ascii_hexdigit()));
+        // (an STM32's 96-bit number; an RP2040's flash chip's 64-bit one)
+        .filter(|id| (id.len() == 24 || id.len() == 16) && id.chars().all(|c| c.is_ascii_hexdigit()));
     if let Some(uid) = uid {
         m.insert("uid".into(), json!(uid.to_ascii_uppercase()));
     }

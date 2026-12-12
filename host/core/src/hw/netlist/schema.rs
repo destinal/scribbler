@@ -419,6 +419,11 @@ pub fn board() -> Value {
             ("wiring", text(), "The wiring around the chip that its emulator knows by name."),
             ("crystal_hz", whole(), "The crystal on the board that clocks the chip, Hz (an STM32F4's HSE): its emulator runs from it."),
             (
+                "loader",
+                text(),
+                "The boot loader in front of the chip's program, by the ID it gives (Creality's \"mcu0_120_G32\"): the chip starts in it, on any host board.",
+            ),
+            (
                 "stand_in",
                 obj(
                     "a stand-in",
@@ -443,6 +448,11 @@ pub fn board() -> Value {
             ("from", text(), "For a motor socket: the on-board driver whose output it is (\"drv_x.coils\")."),
             ("role", words(&["controller", "device"]), "For a bus or serial line: which end this is. A net joins a controller with a device."),
             ("device", text(), "For the host's end of a serial line: the device file it is (\"/dev/ttyS1\")."),
+            (
+                "device_aliases",
+                list(text()),
+                "For the host's end of a serial line: other names the system gives the same line (a Raspberry Pi's \"/dev/serial0\" for \"/dev/ttyAMA0\").",
+            ),
             (
                 "host_pins",
                 map("Open map: a signal's name -> the computer's own pin, as gpioN (\"gpio8\").", text()),

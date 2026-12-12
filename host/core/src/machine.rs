@@ -1207,8 +1207,8 @@ impl Machine {
             crate::extlinux::boot_files(&self.image(), &self.dir, &b.kernel_absent())?;
         }
         // a Raspberry Pi's card: the VideoCore firmware's part - kernel, RAM disk, device tree, overlays and its plan (`rpiboot`)
-        if self.board().is_ok_and(|b| b.image_kind() == crate::rpiboot::KIND) {
-            crate::rpiboot::boot_files(&self.image(), &self.dir, &self.id)?;
+        if let Some(b) = self.board().ok().filter(|b| b.image_kind() == crate::rpiboot::KIND) {
+            crate::rpiboot::boot_files(&self.image(), &self.dir, &self.id, crate::rpiboot::pi_of(b.machine()))?;
         }
         // a printer made by an earlier version, with no hardware file of its own yet (it followed its printer.cfg): it
         // is given one here first, by itself (hw::netlist::adopt::at_start; said in the note) - compared with the
@@ -1441,6 +1441,10 @@ impl Machine {
                            "adb_paths": crate::adb::paths(self), "dir": self.dir.display().to_string(),
                            "board": self.board().map(|b| b.summary()).unwrap_or(Value::Null),
                            "disk_bytes": disk_usage(&self.image())});
+        // a Raspberry Pi's Wi-Fi as set up on its card when it was made (`generic::new_printer`, as Raspberry Pi Imager does)
+        if !self.meta["wifi_setup"].is_null() {
+            s["wifi_setup"] = self.meta["wifi_setup"].clone();
+        }
         // how the screen is mounted (the setting "rotate"): as built, the panel, known mounts; while it runs, the turn now
         if let Some(mut mount) = self.board().ok().and_then(|b| b.screen_mount()) {
             if running {

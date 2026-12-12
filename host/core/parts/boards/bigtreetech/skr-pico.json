@@ -1,0 +1,221 @@
+{
+  "schema": "board",
+  "id": "bigtreetech/skr-pico",
+  "rev": 1,
+  "name": "BigTreeTech SKR Pico V1.0 (RP2040)",
+  "about": "A small mainboard made for the Voron V0, the size of a Raspberry Pi and meant to sit under one: four TMC2209 drivers soldered on, all on one serial line of the chip and told apart by their addresses (the Z driver has two sockets), the hot end's and the bed's heaters and thermistors, three fans, four switch inputs, a probe plug and an RGB LED. Its line to the host computer is its USB-C socket, or the serial pins it has for a Raspberry Pi on top of it (UART0: gpio0 TX, gpio1 RX), as BTT's manual shows. Its chip can run your Klipper (emulated) or be simulated.",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "rp2040"
+    }
+  ],
+  "fits": [],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.gpio11",
+        "dir": "mcu.gpio10",
+        "en": "mcu.gpio12",
+        "uart": "mcu.gpio9",
+        "uart_tx": "mcu.gpio8"
+      },
+      "set": {
+        "address": 0
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.gpio6",
+        "dir": "mcu.gpio5",
+        "en": "mcu.gpio7",
+        "uart": "mcu.gpio9",
+        "uart_tx": "mcu.gpio8"
+      },
+      "set": {
+        "address": 2
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.gpio19",
+        "dir": "mcu.gpio28",
+        "en": "mcu.gpio2",
+        "uart": "mcu.gpio9",
+        "uart_tx": "mcu.gpio8"
+      },
+      "set": {
+        "address": 1
+      }
+    },
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.gpio14",
+        "dir": "mcu.gpio13",
+        "en": "mcu.gpio15",
+        "uart": "mcu.gpio9",
+        "uart_tx": "mcu.gpio8"
+      },
+      "set": {
+        "address": 3
+      }
+    }
+  },
+  "shared": {
+    "mcu.gpio9": "the four drivers' one serial line, RX: each driver answers at its own address",
+    "mcu.gpio8": "the four drivers' one serial line, TX"
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "note": "the board's line to the host: its USB-C socket (the RP2040's own USB), or the UART-TX0/UART-RX0 pins for a Raspberry Pi (gpio0 TX, gpio1 RX: UART0) where its Klipper was built for that (\"UART0 on GPIO0/GPIO1\"); the Pi's TX goes to RX0, its RX to TX0",
+      "label": "functional"
+    },
+    "X": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "printed"
+    },
+    "Y": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "printed"
+    },
+    "Z1": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "note": "the Z driver has two sockets wired together, Z1 and Z2, for printers with two Z motors: both motors turn as one",
+      "label": "printed"
+    },
+    "E": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "printed"
+    },
+    "HB": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.gpio21"
+      },
+      "volts": 24,
+      "note": "the bed's heater; the board runs on 12 V or 24 V",
+      "label": "printed"
+    },
+    "HE": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.gpio23"
+      },
+      "volts": 24,
+      "note": "the hot end's heater",
+      "label": "printed"
+    },
+    "THB": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.gpio26"
+      },
+      "label": "printed"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.gpio27"
+      },
+      "label": "printed"
+    },
+    "FAN1": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.gpio17"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "FAN2": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.gpio18"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "FAN3": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.gpio20"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.gpio4"
+      },
+      "note": "the X switch input; with the X DIAG jumper set, the X driver's DIAG line is on it too",
+      "label": "functional"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.gpio3"
+      },
+      "note": "the Y switch input; with the Y DIAG jumper set, the Y driver's DIAG line is on it too",
+      "label": "functional"
+    },
+    "Z_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.gpio25"
+      },
+      "note": "the Z switch input; with the Z DIAG jumper set, the Z driver's DIAG line is on it too",
+      "label": "functional"
+    },
+    "E0_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.gpio16"
+      },
+      "note": "the fourth switch input (a filament switch's in BTT's configuration); with the E DIAG jumper set, the extruder driver's DIAG line is on it too",
+      "label": "functional"
+    },
+    "PROBE": {
+      "type": "servo-probe",
+      "signals": {
+        "control": "mcu.gpio29",
+        "signal": "mcu.gpio22"
+      },
+      "note": "the BLTouch plug: its sensor on gpio22, its control on gpio29 (BTT's configuration)",
+      "label": "functional"
+    },
+    "RGB": {
+      "type": "led",
+      "signals": {
+        "signal": "mcu.gpio24"
+      },
+      "note": "the RGB LED's data line (a NeoPixel)",
+      "label": "functional"
+    }
+  },
+  "power": {
+    "in_v": 24,
+    "about": "12 V or 24 V"
+  },
+  "firmware": {
+    "klipper": "Klipper for the RP2040, no boot loader, flash GENERIC_03H with CLKDIV 4; communication USB, or \"UART0 on GPIO0/GPIO1\" for a Raspberry Pi on its serial pins (BTT's Klipper README for the board; Klipper's config/generic-bigtreetech-skr-pico-v1.0.cfg)",
+    "file": "the user's klipper.uf2 (or klipper.bin)"
+  },
+  "labels_known": false,
+  "labels_about": "The motor sockets (X, Y, Z1, Z2, E), the heaters (HB, HE), the thermistor inputs (THB, TH0) and the fans (FAN1-FAN3) are named as BTT's manual names them (\"printed\"); the switch inputs, the probe plug, the RGB LED and HOST are named by us (BTT's pin diagram is a picture). The drivers' addresses on their one serial line are those of BTT's and Klipper's configurations for the board (uart_address: X 0, Y 2, Z 1, extruder 3). The DIAG jumpers are open as shipped. The thermistor inputs' pull-ups are not given in BTT's texts: not given here.",
+  "sources": [
+    "BTT's \"BIGTREETECH SKR Pico V1.0 Operation Manual\" (github.com/bigtreetech/SKR-Pico): the connectors X, Y, Z1, Z2, E, HB, HE, TH0, THB, FAN1-FAN3, USB-C and UART to a Raspberry Pi",
+    "BTT's Klipper/SKR Pico klipper.cfg and Klipper/README.md in the same repository: every pin and the drivers' addresses; the build options for UART0 on GPIO0/GPIO1; serial: /dev/ttyAMA0 with the Pi's serial console off",
+    "Klipper's config/generic-bigtreetech-skr-pico-v1.0.cfg: the same pins and addresses"
+  ]
+}

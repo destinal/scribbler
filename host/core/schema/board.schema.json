@@ -69,6 +69,10 @@
             "type": "integer",
             "description": "The crystal on the board that clocks the chip, Hz (an STM32F4's HSE): its emulator runs from it."
           },
+          "loader": {
+            "type": "string",
+            "description": "The boot loader in front of the chip's program, by the ID it gives (Creality's \"mcu0_120_G32\"): the chip starts in it, on any host board."
+          },
           "stand_in": {
             "type": "object",
             "title": "a stand-in",
@@ -171,6 +175,13 @@
           "device": {
             "type": "string",
             "description": "For the host's end of a serial line: the device file it is (\"/dev/ttyS1\")."
+          },
+          "device_aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For the host's end of a serial line: other names the system gives the same line (a Raspberry Pi's \"/dev/serial0\" for \"/dev/ttyAMA0\")."
           },
           "host_pins": {
             "type": "object",

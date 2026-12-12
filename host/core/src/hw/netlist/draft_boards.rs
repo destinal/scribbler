@@ -285,6 +285,12 @@ pub struct Host {
     pub certain: bool,
 }
 
+/// Whether a host board's connector is the serial line a configuration names: its device, or another name of it
+/// ("device_aliases": a Raspberry Pi's /dev/serial0 for /dev/ttyAMA0).
+pub fn is_device(c: &Value, serial: &str) -> bool {
+    c["device"].as_str() == Some(serial) || c["device_aliases"].as_array().is_some_and(|a| a.iter().any(|d| d.as_str() == Some(serial)))
+}
+
 /// The host board whose serial lines the chips are on: `forced` (board.host=), the model's, else the library's
 /// host boards that have every one of the configuration's devices; none: a BigTreeTech CB1 stands in.
 pub fn host(serials: &[String], forced: Option<&str>, model: Option<&Value>) -> Host {
@@ -298,11 +304,7 @@ pub fn host(serials: &[String], forced: Option<&str>, model: Option<&Value>) -> 
         !serials.is_empty()
             && serials.iter().all(|s| {
                 !s.is_empty()
-                    && def["connectors"]
-                        .as_object()
-                        .into_iter()
-                        .flatten()
-                        .any(|(_, c)| c["role"] == "controller" && c["device"] == json!(s))
+                    && def["connectors"].as_object().into_iter().flatten().any(|(_, c)| c["role"] == "controller" && is_device(c, s))
             })
     };
     let fitting: Vec<String> =

@@ -1,8 +1,12 @@
 {
   "schema": "board",
   "id": "raspberrypi/pi3b",
+  "rev": 2,
+  "changes": {
+    "2": "The 40-pin header's UART is also found as /dev/serial0, and a board wired there runs; the Wi-Fi chip is emulated"
+  },
   "name": "Raspberry Pi 3 Model B (Broadcom BCM2837)",
-  "about": "A host board: the single-board computer many Klipper printers run on, started from its SD card with the user's image (MainsailOS, Raspberry Pi OS); its emulator and options are boards.json's (rpi3). Its Ethernet is the LAN9514 on the board (hub and Ethernet chip on USB), as on the real one; its Wi-Fi and Bluetooth chip is not emulated.",
+  "about": "A host board: the single-board computer many Klipper printers run on, started from its SD card with the user's image (MainsailOS, Raspberry Pi OS); its emulator and options are boards.json's (rpi3). Its Ethernet is the LAN9514 on the board (hub and Ethernet chip on USB), as on the real one; its Wi-Fi is the BCM43438 on the SoC's second SD controller (Bluetooth is not emulated).",
   "host": {
     "board": "rpi3"
   },
@@ -18,8 +22,9 @@
       "type": "uart",
       "role": "controller",
       "device": "/dev/ttyAMA0",
-      "note": "the 40-pin header's serial port: TXD on GPIO14 (pin 8), RXD on GPIO15 (pin 10), ground on pin 6. With dtoverlay=disable-bt in config.txt (MainsailOS has it) it is the PL011, /dev/ttyAMA0 (serial0); without, the mini UART, /dev/ttyS0",
-      "label": "functional"
+      "note": "the 40-pin header's serial port: TXD on GPIO14 (pin 8), RXD on GPIO15 (pin 10), ground on pin 6. With dtoverlay=disable-bt in config.txt (MainsailOS has it) it is the PL011, /dev/ttyAMA0 (serial0); without, the mini UART, /dev/ttyS0. A controller board wired here takes the Pi's console UART: the emulator's console moves to the mini UART",
+      "label": "functional",
+      "device_aliases": ["/dev/serial0"]
     },
     "SPI0": {
       "type": "spi",
@@ -40,7 +45,7 @@
   "labels_known": false,
   "sources": [
     "host/core/src/boards.json \"rpi3\"",
-    "qemu/hw/arm/raspi3b_scribbler.c",
+    "qemu/hw/arm/raspi3b_scribbler.c (machine raspi3b-scribbler)",
     "Raspberry Pi's documentation (config.txt, device trees and overlays; the GPIO header) and the bcm2710-rpi-3-b.dtb of Raspberry Pi OS"
   ]
 }

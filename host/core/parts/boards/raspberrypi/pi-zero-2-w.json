@@ -1,0 +1,48 @@
+{
+  "schema": "board",
+  "id": "raspberrypi/pi-zero-2-w",
+  "name": "Raspberry Pi Zero 2 W (RP3A0: Broadcom BCM2710A1, 512 MB)",
+  "about": "A host board: the small Raspberry Pi some Klipper printers run on, started from its SD card with the user's image (MainsailOS, Raspberry Pi OS); its emulator and options are boards.json's (rpi3, variant zero2w). The Pi 3B's processor with 512 MB, no Ethernet and one micro-USB port for devices (the SoC's own, in host mode through an OTG adapter). Its network is its Wi-Fi: the Synaptics 43436P on the SoC's second SD controller (the 43436S of boards made before November 2025 as the setting wifi=43436s); Bluetooth is not emulated.",
+  "host": {
+    "board": "rpi3",
+    "variant": "zero2w"
+  },
+  "chips": [],
+  "fits": [
+    {
+      "model": "generic-pi02w",
+      "chip": "host"
+    }
+  ],
+  "connectors": {
+    "UART": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyAMA0",
+      "device_aliases": ["/dev/serial0"],
+      "note": "the 40-pin header's serial port: TXD on GPIO14 (pin 8), RXD on GPIO15 (pin 10), ground on pin 6. With dtoverlay=disable-bt in config.txt (MainsailOS has it) it is the PL011, /dev/ttyAMA0 (serial0); without, the mini UART, /dev/ttyS0. A controller board wired here takes the Pi's console UART: the emulator's console moves to the mini UART",
+      "label": "functional"
+    },
+    "SPI0": {
+      "type": "spi",
+      "role": "controller",
+      "bus": "spidev0.0",
+      "host_pins": {
+        "cs": "gpio8"
+      },
+      "note": "the 40-pin header's SPI0 (dtparam=spi=on): SCLK GPIO11 (pin 23), MOSI GPIO10 (pin 19), MISO GPIO9 (pin 21), CE0 GPIO8 (pin 24), CE1 GPIO7 (pin 26); Klipper reaches it through its Linux process ([mcu rpi], spi_bus: spidev0.0)",
+      "label": "functional"
+    },
+    "USB": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the micro-USB port marked USB (not PWR IN), through an OTG adapter: a controller board on USB (an SKR Pico, an Octopus) goes here"
+    }
+  },
+  "labels_known": false,
+  "sources": [
+    "host/core/src/boards.json \"rpi3\" variant \"zero2w\"",
+    "qemu/hw/arm/raspi3b_scribbler.c (machine raspi02w-scribbler)",
+    "Raspberry Pi's documentation (config.txt model filters, the GPIO header) and the bcm2710-rpi-zero-2-w.dtb of Raspberry Pi OS; Raspberry Pi PCN 38 (the 43436S to 43436P change, November 2025)"
+  ]
+}

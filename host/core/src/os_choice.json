@@ -16,6 +16,7 @@
   "k1max-cfsc": {"key": "cfsc", "name": "Creality firmware, CFS-C line"},
   "ender3-v3-se": {"key": "simpleaf", "name": "SimpleAF base firmware"},
   "generic-pi3b": {"key": "mainsailos", "name": "MainsailOS"},
+  "generic-pi02w": {"key": "mainsailos", "name": "MainsailOS"},
   "generic-cb1": {"key": "cb1", "name": "BigTreeTech's CB1 image", "version": "_(\\d{8})\\.img$"},
   "qidi-plus4": {"version": "(?i)plus4_(\\d+_\\d+_\\d+)\\.img$"},
   "snapmaker-u1": {"version": "^U1_(\\d+(?:\\.\\d+)+)_"},

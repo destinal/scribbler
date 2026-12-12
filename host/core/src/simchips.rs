@@ -294,7 +294,7 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
     } else if !ON_SERIAL.contains(&family) && !creator5 && !k3 {
         // (the AT32F403A: the Snapmaker U1's main chip, on a UART; its USB port stays the firmware's CAN bridge)
         return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, the K3's mainboard chip, the U1's AT32F403A, and the STM32F103, AT32F415 and RP2040 on USB"));
-    } else if !serial.starts_with("/dev/ttyS") {
+    } else if !serial.starts_with("/dev/ttyS") && !serial.starts_with("/dev/ttyAMA") {
         return Err(format!("chip \"{name}\" is not on one of the board's serial ports: only those can be simulated yet"));
     }
     if chip["firmware"].as_str().unwrap_or("").is_empty() {

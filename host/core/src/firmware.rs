@@ -13,7 +13,12 @@ use std::path::{Path, PathBuf};
 /// The file is the chip's flash, or an Intel HEX file of it (FlashForge's packages: eBoard.hex ...).
 pub fn dictionary(path: &Path) -> Option<Value> {
     let raw = std::fs::read(path).ok()?;
-    let b = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("hex")) { hex_data(&raw) } else { raw };
+    // (a .uf2, an RP2040's: the flash its blocks write, where the dictionary is whole - `simdict::image`)
+    let b = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("hex")) {
+        hex_data(&raw)
+    } else {
+        crate::simdict::image(&raw).into_owned()
+    };
     for i in 0..b.len().saturating_sub(2) {
         if b[i] == 0x78 && matches!(b[i + 1], 0x01 | 0x9c | 0xda) {
             let mut out = Vec::new();

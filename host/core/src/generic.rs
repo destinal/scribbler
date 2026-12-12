@@ -42,9 +42,33 @@ pub fn is_generic(model: &Value) -> bool {
     model["generic"] == true
 }
 
-/// The options of `create` that are a generic printer's: cfg=FILE, fw.NAME=FILE.
+/// A Raspberry Pi's 40-pin header UART as printer.cfg names it (the PL011 with Bluetooth off, as MainsailOS has it).
+fn pi_header_uart(serial: &str) -> bool {
+    matches!(serial.trim(), "/dev/ttyAMA0" | "/dev/serial0")
+}
+
+/// The options of `create` that are a generic printer's: cfg=FILE, fw.NAME=FILE, network=KIND, wifi_network=NAME.
 pub fn is_option(key: &str) -> bool {
-    key == "cfg" || key.starts_with("fw.")
+    key == "cfg" || key.starts_with("fw.") || key == "network" || key == "wifi_network"
+}
+
+/// The network a new printer is made with (network=, else the model's) and, on Wi-Fi, the network it is set
+/// up to join where its card is set up when it is made (a Raspberry Pi's: wifi_network=, "scribbler" if not given).
+fn network_of(m: &Value, board: &crate::board::Board, options: &Value) -> Result<(String, Option<String>)> {
+    let network = options["network"].as_str().or(m["network"].as_str()).unwrap_or("none").to_string();
+    let kinds: Vec<&str> = m["networks"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !kinds.contains(&network.as_str()) {
+        bail!("network={network}: this model's are {}", kinds.join(", "));
+    }
+    let rpi = board.image_kind() == crate::rpiboot::KIND;
+    let ssid = options["wifi_network"].as_str();
+    if let Some(s) = ssid.filter(|_| network != "wifi" || !rpi) {
+        bail!("wifi_network={s}: only for a Raspberry Pi made with network=wifi");
+    }
+    if let Some(s) = ssid.filter(|s| !crate::rpiboot::WIFI_NETWORKS.iter().any(|(n, _)| n == s)) {
+        bail!("wifi_network={s}: scribbler's networks are \"scribbler\" (WPA2, password \"scribbler\") and \"scribbler-open\"");
+    }
+    Ok((network.clone(), (network == "wifi" && rpi).then(|| ssid.unwrap_or("scribbler").to_string())))
 }
 
 /// The size of the card an image goes onto: a power of two, 8 GiB at least.
@@ -118,8 +142,10 @@ pub fn read(cfg: &Path, options: &Value) -> Value {
                     if let [(_, b)] = boards[..] {
                         c["board"] = b["name"].clone();
                     }
-                    if uuid.is_none() && !serial.as_deref().is_some_and(|s| s.contains("usb-")) {
-                        c["problem"] = json!("scribbler runs this chip on USB or on CAN; printer.cfg has it on a serial line.");
+                    if uuid.is_none() && !serial.as_deref().is_some_and(|s| s.contains("usb-") || pi_header_uart(s)) {
+                        c["problem"] = json!(
+                            "scribbler runs this chip on USB, on CAN or on a Raspberry Pi's header UART (/dev/ttyAMA0, /dev/serial0); printer.cfg has it on another serial line."
+                        );
                     } else {
                         c["runs"] = json!(true);
                     }
@@ -242,6 +268,7 @@ pub fn new_printer(
     let NewPrinter { dir, id, name, model_id } = p;
     let plan = plan(m, source, options, say)?;
     let board = crate::board::Board::of_model(m).ok_or_else(|| anyhow!("the model's board is unknown"))?;
+    let (network, wifi) = network_of(m, &board, options)?;
     let card = dir.join("disk.img");
     say(&format!("copying {}", plan.image.file_name().unwrap_or_default().to_string_lossy()));
     crate::machine::copy_sparse(&plan.image, &card, say)?;
@@ -267,7 +294,14 @@ pub fn new_printer(
         crate::sovol::add_adb(&card, dir, adbd, None, false)?;
         say("adb: a unit on the printer runs nocry-adbd on port 5555 of its network");
     }
-    let network = m["network"].as_str().unwrap_or("none");
+    // a Raspberry Pi on Wi-Fi: its card set up to join, as Raspberry Pi Imager does (the printer's copy only)
+    if let Some(ssid) = &wifi {
+        crate::rpiboot::imager_wifi(&card, ssid)?;
+        say(&format!(
+            "Wi-Fi: set up to join \"{ssid}\" at the first start, as Raspberry Pi Imager does (cloud-init's {} on the card's boot partition)",
+            crate::rpiboot::NETWORK_CONFIG
+        ));
+    }
     let mut meta = json!({"name": name, "model": model_id, "created": crate::machine::now(),
                           "firmware": plan.image.file_name().unwrap_or_default().to_string_lossy(),
                           "config_from": plan.cfg.file_name().unwrap_or_default().to_string_lossy(),
@@ -275,6 +309,9 @@ pub fn new_printer(
                           "settings": {"network": network, "chips": crate::simchips::SIMULATED}});
     if adbd.is_some() {
         meta["settings"]["adb"] = json!(true);
+    }
+    if let Some(ssid) = &wifi {
+        meta["wifi_setup"] = json!({"network": ssid, "how": "Raspberry Pi Imager's way: cloud-init's network-config on the card"});
     }
     let mut mach = Machine { id: id.to_string(), dir: dir.to_path_buf(), meta };
     mach.save()?;

@@ -16369,3 +16369,63 @@ planted), and this section.
   the background (`tar --warning=no-timestamp ... >/dev/null`) did not trigger it. Cause not found.
 - **Open (stage 6+):** the Hardware page and the Filament units view; a GUI kit question for `chain` params (the Add
   sheet knows `boxes`); the order of a running chain changes only at the next start.
+
+## Raspberry Pi Zero 2 W, Pi Wi-Fi, BTT SKR Pico, boards on the Pi's UART, the K1 mainboard on its own (job testerhw, 2026-12-11/12)
+
+For a tester's hardware (two Zero 2 Ws, an SKR Pico, a K1 mainboard as an extra board, an Octopus). Work folder
+~/scribbler-work/src/testerhw-work (NOTES.md, runs/, bin/).
+- **Pi Wi-Fi** (qemu/hw/arm/raspi3b_scribbler.c `pi3b_wifi`): the BCM43430 model (scribbler_bcm43430.c, new
+  `scribbler_bcm43430_chip_rev`) on the Arasan controller's bus (GPIO34-39, "mmcnr"), its interrupt the controller's
+  Card Interrupt (new patch section in hw/sd/sdhci.c + include/hw/sd/sdhci.h: `sdhci_sdio_card_irq`, level, follows
+  NORINTSTSEN). WL_ON is the firmware's, no OOB irq in the trees. Machine option `wifi=bcm43438|43436p|43436s|none`;
+  Pi 3B default bcm43438 (BCM43430/1), Zero 2 W default 43436P (BCM43430/2 -> brcmfmac43430b0-sdio = the 43436
+  firmware), per Raspberry Pi PCN 38 (43436S -> 43436P from 2025-11-01; dmesg "Firmware: BCM43430/1" = S, /2 = P).
+  `-nic user,model=bcm43430` (boards.json rpi3 networks.wifi).
+- **SD card routing** (new patch section hw/sd/core.c): `sdbus_reparent_card` moves only a TYPE_SD_CARD, so GPIO48-53
+  switching never carries the Wi-Fi card. QEMU's GPIO reset sets every pin to input, which put the card on the
+  Arasan bus at each guest reboot (MainsailOS's first-boot reboot then lost its root fs): the machine's reset
+  (`pi3b_reset`) puts the card back on sdhost, as the VideoCore firmware does.
+- **ASB** (0x7e00a000, `pi3b_asb`): the bridges' ID "brdg" and REQ_STOP/ACK. Without it the power-domain driver's read
+  was a bus error that killed deferred probing; on the Zero 2 W that came before sdhost probed (no root fs).
+- **Zero 2 W** = machine `raspi02w-scribbler` (subtype; board_rev 0x902120, 512 MB, no LAN9514; USB: the SoC's root
+  port, socket "1"), boards.json rpi3 variant zero2w, models.json `generic-pi02w` (state untested), rpiboot.rs
+  `PI02W` ([pi0]/[pi0w]/[pi02] filters, bcm2710-rpi-zero-2-w.dtb, no smsc95xx on the command line), parts
+  raspberrypi/pi-zero-2-w.json. Known: the 256 MiB CMA area can't be reserved (QEMU puts the RAM disk at 128 MiB; the
+  firmware puts it at the top) - 5 MiB instead, nothing seen to need it.
+- **Wi-Fi set up at create** (generic.rs `network_of`, rpiboot.rs `imager_wifi`, fat.rs `Volume::overwrite`):
+  `create ... network=wifi [wifi_network=scribbler|scribbler-open]` writes cloud-init's network-config (netplan,
+  Imager's layout) over the image's own one IN PLACE on the printer's copy (same length, padded with newlines; no
+  FAT structure change). meta "wifi_setup", shown by `status`. Images without network-config: refused with a message.
+- **Access points** (scribbler_wifi_ap.c): EAPOL message resends as hostapd (100 ms after message 1, then 1 s, four
+  sends in all, new replay counter each). The Zero's supplicant missed message 1 every time without it.
+- **Boards on the Pi's header UART**: runner `/dev/ttyAMA<n>` = UART n; board key `console_spare` (rpi3: 1): when a chip
+  is on the console's UART the console moves there and the UARTs go in the SoC's order. Parts: connector key
+  `device_aliases` (pi3b/pi-zero-2-w UART: /dev/serial0), drafts match either name. generic.rs read() accepts them.
+  NOT RUN YET (see below).
+- **RP2040** (rp2040_uart.c.inc): the two PL011s; the "serial" chardev is the wire on gpio0/gpio1 when the chip's
+  printer.json serial is /dev/ttyS*|ttyAMA* (printer_boards.c `rp2040_wired`), reaching UART0 while those pins are
+  FUNCSEL 2; bytes paced at the line rate both ways, RX/TX FIFO levels, RT timeout. `uid` of 16 hex digits = the flash
+  unique id (generic_chips.c.inc, identity.rs, cfg.rs generic_identity), so by-id names from printer.cfg match.
+  cfg.rs: rp2040 is a generic family; its pins are gpioN. firmware.rs: a .uf2's dictionary. Simulated RP2040 on a
+  UART: not done (simchips refuses it: simulated on USB only).
+- **SKR Pico** parts bigtreetech/skr-pico.json (BTT's manual's names X, Y, Z1, Z2, E, HB, HE, THB, TH0, FAN1-3; switch
+  inputs, PROBE, RGB named by us). tools/build-klipper-generic.sh skr-pico | skr-pico-uart (.uf2) | k1-mainboard.
+- **K1 mainboard on its own**: board file rev 3 chip key `loader` ("mcu0_120_G32", schema + bridge -> printer.json
+  "loader"); runner starts such a chip with bootloader=on on any board. The Klipper build: STM32F103, a 12 KiB choice
+  added to Klipper's Kconfig and a `.creality_version` section ("mcu0_000_000") at 0x200 of the program (as Creality's
+  Klipper does), 8 MHz, USART2 PA3/PA2 230400 - both edits put back in the checkout. NOT RUN YET.
+
+**SEEN** (private builds, outside off, fast heating on): Pi 3B (testerhw-p3w, MainsailOS 3.0.2, Octopus emulated on
+USB): Wi-Fi joined "scribbler" from the Imager-style card, Klipper ready, Mainsail 200 via the forward, run-test
+3-layer square complete; a reboot from the Pi: card on sdhost, Wi-Fi rejoined. Zero 2 W (testerhw-zpico, SKR Pico
+emulated on USB, Klipper v0.14.0-7 built at the image's commit): BCM43430/2 + brcmfmac43430b0-sdio, Wi-Fi joined,
+Mainsail 200, Klipper ready, run-test runs/small-square.gcode (G28, heat, 3 layers) complete, ok.
+**Open:** (1) after the Zero reboots ITSELF the RP2040 on its root port never enumerates again ("descriptor read/64,
+error -32"); a printer stop/start fixes it. Seen in the chip: a SET_ADDRESS setup pending (SIE_STATUS SETUP_REC), its
+setup interrupt off (INTE 0x1010), EP0 IN buffer empty, Klipper asleep in its main loop - the wake that re-enables
+the setup interrupt never came. Suspect rp2040_usb.c's bus reset with an EP0 transfer in flight (or the cable's 1 s
+control timeout reporting a STALL), not seen behind the Pi 3B's hub. (2) ~20 "mmc1: Got command interrupt ... no
+command operation in progress" while brcmfmac loads its firmware on the Pi 3B (none on the Zero); harmless so far.
+(3) brcmfmac: "invalid sdpcm_shared address" once (the model leaves the NVRAM token where firmware puts its shared
+pointer; dhd lines read it too, so not changed). (4) not run: SKR Pico on the UART, Zero + Octopus, Zero + K1 on UART,
+Creality's own K1 program with Klipper v0.14 on the Pi, a hub on the Zero's port, the GUI.

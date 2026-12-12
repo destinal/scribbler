@@ -82,7 +82,9 @@ pub fn chips(desc: &Value) -> Result<Vec<Chip>> {
         let usb = usb_serial(serial);
         // (a chip on a CAN bus, F5's generic printers: neither on a UART nor on USB - `generic::on_can`)
         let can = crate::simchips::on_can(m);
-        let Some(uart) = serial.strip_prefix("/dev/ttyS").and_then(|u| u.parse().ok()).or((usb || can).then_some(NO_UART)) else {
+        // (/dev/ttyAMA<n>: the n-th PL011 of a Raspberry Pi, its emulator's n-th UART - the 40-pin header's is ttyAMA0)
+        let tty = serial.strip_prefix("/dev/ttyS").or_else(|| serial.strip_prefix("/dev/ttyAMA"));
+        let Some(uart) = tty.and_then(|u| u.parse().ok()).or((usb || can).then_some(NO_UART)) else {
             bail!("chip \"{name}\": neither on one of the SoC's UARTs nor on USB ({serial})");
         };
         let stand_in_as = m["stand_in"]["as"].as_str().filter(|n| !n.is_empty() && !n.contains(['/', '\\'])).map(str::to_string);
@@ -805,7 +807,8 @@ pub fn chip_args_with(
     add(&format!(
         "printer-boards,desc=printer.json,chip={},world=world{}{fast}{}{lines}{writable}{sim}",
         c.n,
-        if board.chips_bootloader() { ",bootloader=on" } else { "" },
+        // (a chip whose board has Creality's loader in front of its program - a K1 mainboard on a Raspberry Pi - starts in it too)
+        if board.chips_bootloader() || c.loader.is_some() { ",bootloader=on" } else { "" },
         if board.chips_line_rate() { ",line-rate=on" } else { "" }
     ));
     if sim.is_empty() {
@@ -1145,13 +1148,25 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     add(&vnc_arg(ends, if serial_screen.is_some() { "pad-vnc" } else { screen_ends(board, s.settings).1 }));
     // The SoC's serial ports as its emulator takes them: the console first, then the other UARTs in order.
     // The console is a socket a terminal can be attached to (`term`), and all it says goes to console.log.
-    add("-chardev");
-    add(&ends.get("console").qemu_logged_server("console", "console.log"));
-    add("-serial");
-    add("chardev:console");
+    // (A chip wired to the console's UART - a board on a Raspberry Pi's 40-pin header, its PL011 - has that
+    // UART: the console is then the board's spare one ("console_spare"), and the UARTs go in the SoC's order.)
+    let console = board.console_spare().filter(|_| s.chips.iter().any(|c| c.uart == board.console())).unwrap_or(board.console());
+    let in_order = console != board.console();
+    let console_args = [
+        "-chardev".to_string(),
+        ends.get("console").qemu_logged_server("console", "console.log"),
+        "-serial".to_string(),
+        "chardev:console".to_string(),
+    ];
+    if !in_order {
+        console_args.iter().for_each(|c| add(c));
+    }
     let uarts = board.uarts().max(s.unwired.iter().map(|u| u + 1).max().unwrap_or(0));
     for u in 0..uarts {
-        if u == board.console() {
+        if u == console {
+            if in_order {
+                console_args.iter().for_each(|c| add(c));
+            }
             continue;
         }
         match s.chips.iter().find(|c| c.uart == u) {

@@ -274,6 +274,8 @@ pub struct Chip {
     pub wiring: Option<String>,
     /// the crystal on its board, Hz (the board's "crystal_hz": an emulated STM32F4's HSE)
     pub crystal_hz: Option<u64>,
+    /// the boot loader in front of its program, by the ID it gives (the board's "loader": Creality's "mcu0_120_G32")
+    pub loader: Option<String>,
     /// the chip of the machine whose firmware runs in this one where the package has none of its own (the board's
     /// "stand_in": {"of": "nozzle", "cfg_name": "bed_mcu"} - the Hi's chip under the bed), and what the
     /// configuration calls this chip
@@ -362,6 +364,8 @@ pub struct Machine {
     pub calibration: Vec<Calibrated>,
     /// what the machine shares with filament boxes when some are fitted (`"boxes"`; `boxes`)
     pub boxes: Option<boxes::Boxes>,
+    /// the emulated computer its host board is (boards.json's board and variant: the board file's "host")
+    pub host: Option<(String, Option<String>)>,
 }
 
 /// A calibration figure: a number of the file that is not hardware but what a calibration of the
@@ -745,6 +749,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 firmware_file: c["firmware"]["file"].as_str().map(str::to_string),
                 wiring: c["wiring"].as_str().map(str::to_string),
                 crystal_hz: c["crystal_hz"].as_u64(),
+                loader: c["loader"].as_str().map(str::to_string),
                 stand_in: c["stand_in"]["of"]
                     .as_str()
                     .map(|of| (of.to_string(), c["stand_in"]["cfg_name"].as_str().unwrap_or(cid).to_string())),
@@ -1731,6 +1736,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         }
     }
     let failed = r.issues.iter().any(|i| i.level == Level::Error);
+    let host = r
+        .boards
+        .values()
+        .find_map(|(_, d)| Some((d["host"]["board"].as_str()?.to_string(), d["host"]["variant"].as_str().map(str::to_string))));
     let machine = Machine {
         title: v["title"].as_str().unwrap_or("").to_string(),
         chips: r.chips,
@@ -1743,6 +1752,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         wires: r.wires,
         calibration,
         boxes,
+        host,
     };
     ((!failed).then_some(machine), r.issues)
 }

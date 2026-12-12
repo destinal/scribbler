@@ -1809,9 +1809,9 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             .and_then(|b| b["connectors"].as_object())
             .and_then(|cs| cs.iter().find(|(_, c)| c["role"] == "device").map(|(k, _)| k.clone()))
             .unwrap_or_else(|| "HOST".to_string());
-        let socket = host_def.and_then(|h| h["connectors"].as_object()).and_then(|cs| {
-            cs.iter().find(|(_, c)| c["role"] == "controller" && c["device"].as_str() == Some(&serials[i])).map(|(k, _)| k.clone())
-        });
+        let socket = host_def
+            .and_then(|h| h["connectors"].as_object())
+            .and_then(|cs| cs.iter().find(|(_, c)| c["role"] == "controller" && boards::is_device(c, &serials[i])).map(|(k, _)| k.clone()));
         match socket {
             _ if on_can[i] => {
                 // (the bus's bit rate: what the chip's firmware was built for, where the import was given it)

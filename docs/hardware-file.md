@@ -151,7 +151,7 @@ A chip entry under `chips`:
 | `dict` | text | no | none | For a simulated chip: the Klipper dictionary chosen for it. Written by `hw ID run CHIP simulated dict=FILE`. |
 | `firmware` | `"stock"` | no | `"stock"` | The firmware in the printer's own `fw/` folder. No other value yet. |
 | `name` | text | no | the definition's name | The chip's name in this machine, when one board definition is used several times (four tool heads). It is the name the configuration uses. |
-| `uid` | text | no | none | The chip's serial number, 24 hex digits. Klipper's USB device name ends in it (`/dev/serial/by-id/usb-Klipper_stm32f446xx_<uid>-if00`), and the simulated chip reports it. See [Chips on USB and CAN](#chips-on-usb-and-can). |
+| `uid` | text | no | none | The chip's serial number, 24 hex digits (16 for an RP2040: its flash chip's unique id). Klipper's USB device name ends in it (`/dev/serial/by-id/usb-Klipper_stm32f446xx_<uid>-if00`), and the simulated or emulated chip reports it. See [Chips on USB and CAN](#chips-on-usb-and-can). |
 | `canbus_uuid` | text | for a chip on CAN | none | The chip's `canbus_uuid`, 12 hex digits, as `printer.cfg` has it. |
 | `enabled` | true/false | no | true | See [enabled](#enabled). |
 | `note` | text | no | | A remark. |
@@ -747,7 +747,7 @@ found after every restart"}`). The [hardware update](#the-hardware-update) shows
 | Key | Type | What it is |
 |---|---|---|
 | `schema`, `id`, `rev`, `changes`, `name`, `about`, `sources` | | As for every library file. |
-| `chips` | list | The controller chips: `id` (its name on the board), `family` (a chip file), `firmware` (`stock`: how its files in `fw/` begin; or `file`: one file name), `wiring`, `crystal_hz` (the crystal that clocks it: an emulated STM32F4 runs from it), `stand_in` (`of`, `cfg_name`), `core`. |
+| `chips` | list | The controller chips: `id` (its name on the board), `family` (a chip file), `firmware` (`stock`: how its files in `fw/` begin; or `file`: one file name), `wiring`, `crystal_hz` (the crystal that clocks it: an emulated STM32F4 runs from it), `loader` (the boot loader in front of its program, by the ID it gives, such as Creality's `"mcu0_120_G32"` on the K1 mainboard: the chip starts in it on any host board, a Raspberry Pi's too), `stand_in` (`of`, `cfg_name`), `core`. |
 | `host` | object | Present on a host board: `board` and `variant` name the emulated computer. |
 | `fits` | list | The models that have the board: `model`, `chip`. |
 | `connectors` | object | The connectors by name. See below. |
@@ -768,6 +768,7 @@ A connector:
 | `from` | text | For a motor socket: the on-board driver it comes from, such as `"drv_x.coils"`. A motor socket with `signals` instead (`step`, `dir`, `en`, `uart`) takes a driver module, and the part in it names the module (`"driver"`). |
 | `role` | `"controller"` or `"device"` | For a serial line or bus: which end this is. |
 | `device` | text | On the host: the device file, such as `"/dev/ttyS1"`. |
+| `device_aliases` | list of text | On the host: other names the system gives the same line. A Raspberry Pi's header UART is `"/dev/ttyAMA0"` with the alias `"/dev/serial0"`: a printer.cfg that names either is drafted onto it. |
 | `host_pins` | object | On the host: signal name → the computer's own pin, `gpioN`, where no controller chip is behind the connector. A Raspberry Pi 3's `SPI0` has `{"cs": "gpio8"}`: an ADXL345 plugged there (`accel/adxl345-spi`) is read by Klipper's Linux process (`[mcu rpi]`) and simulated in the computer's emulator. |
 | `baud`, `bus` | | A serial line's speed; a bus's name. On a chip's SPI connector, `bus` is the number of the chip's SPI controller the part is on: the SV08 tool head's `ACCEL` has 2 (SPI2), the Snapmaker U1 head's 1. |
 | `volts`, `pullup_ohm`, `active`, `pull` | | Electrical facts the simulation uses: the voltage switched, an analogue input's pull-up, the level that means on (`"high"`, `"low"`), a pull resistor (`"up"`, `"down"`). |

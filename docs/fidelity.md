@@ -198,6 +198,8 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Controller chips: Sovol SV08, FlashForge Creator 5 | default | in progress | - |
 | Klipper CAN toolhead board (STM32F103) | default | in progress | - |
 | BTT Eddy (USB, RP2040) | default | planned | - |
+| Generic printers' boards: BTT SKR Pico (RP2040; on USB, or on a Raspberry Pi's header UART), the K1 mainboard on its own (GD32F303 behind Creality's loader) | default | the SKR Pico on USB (the engine's RP2040, as the BTT Eddy's); on a UART: not yet | - |
+| Wi-Fi chips of the Raspberry Pi 3B (BCM43438) and Zero 2 W (43436P, 43436S) | - | - | only level: the BCM43430 model answers Linux's brcmfmac on the Arasan controller as the chip's firmware would; Bluetooth is not modelled |
 | CFS (Hi, K2 family), CFS lite (SPARKX i7), K3 feed unit | `firmware` | - (not Klipper) | `model` |
 | CFS mini (SPARKX i7) | only level | - | - |
 | Hi / K2 closed-loop motor boards, belt modules | - | - | only level |

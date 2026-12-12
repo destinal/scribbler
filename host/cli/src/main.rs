@@ -69,6 +69,10 @@ const USAGE: &str = "usage: scribbler <command>
                                      A printer with several firmware lines has a MODEL for each (see models).
                                      A Klipper printer of your own (generic-cb1): `create NAME generic-cb1 CARD.img
                                      cfg=printer.cfg fw.mcu=klipper.bin fw.NAME=...` (one fw. for each [mcu NAME]).
+                                     network=ethernet|wifi|none: its network, if not the model's own. A Raspberry Pi
+                                     (generic-pi3b, generic-pi02w) made with network=wifi gets its Wi-Fi set up on the
+                                     printer's copy of the card, as Raspberry Pi Imager does: wifi_network=scribbler
+                                     (WPA2, the default) or scribbler-open.
                                      boot: the boot loader of a new Ingenic printer (the Nebula Pad's and the K1's
                                      families) - factory: Creality's, with the partition table from a factory package
                                      of the family (one you already have, or the Ender-3 V3 KE's or K1's, fetched from

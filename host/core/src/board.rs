@@ -263,6 +263,12 @@ impl Board {
         self.v["console"].as_u64().unwrap_or(0) as u32
     }
 
+    /// The UART the console moves to when a chip is wired to the console's (a Raspberry Pi's mini UART,
+    /// when a controller board is on the PL011 of its 40-pin header). None: the console's UART is never a chip's.
+    pub fn console_spare(&self) -> Option<u32> {
+        self.v["console_spare"].as_u64().map(|u| u as u32)
+    }
+
     pub fn rotate(&self) -> Option<i64> {
         self.v["rotate"].as_i64()
     }
