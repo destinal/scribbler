@@ -6140,6 +6140,10 @@ struct BoardState {
         double turned;
     } motor[3];
     bool axis_blocked[NAXIS];       /* its last step ran against the frame */
+    /* each motor's step line as its driver last saw it driven (0 at power-on). A driver steps at an edge of the line
+       (a rising one; either, with CHOPCONF.dedge), not at every write: a chip that resets and drives the line to
+       the level it already had - Klipper's config_stepper after a restart - gives it no step, and its MSCNT stays */
+    int8_t step_line[NAXIS], zstep_line[NZMOTOR];
     double clamp_way;               /* a nozzle changer's clamp: how far the extruder has run backwards since it was switched on, mm */
     bool clamp_motor, clamp_was;    /* that motor is on; the clamp as changer_update() last saw it */
     bool eddy_on;                   /* the eddy-current sensor's oscillator is switched on */
@@ -11177,6 +11181,10 @@ static void axis_step(BoardState *s, int axis, int level)
     bool up = pin_get(s, a->dir_pin) != a->dir_low_is_up;
     int64_t was = s->w->pos[axis];
 
+    if (level == s->step_line[axis]) {
+        return;                                 /* (driven again to the level it had: no edge) */
+    }
+    s->step_line[axis] = level;
     if (!level && !both) {
         return;
     }
@@ -11343,6 +11351,10 @@ static void zmotor_step(BoardState *s, int n, int level)
     bool both = d->zmotor[n].driver >= 0 && d->zmotor[n].driver < NDRIVER && (s->driver[d->zmotor[n].driver].reg[CHOPCONF] & (1u << 29));
     bool up = pin_get(s, d->zmotor[n].dir_pin) != d->zmotor[n].dir_low_is_up;
 
+    if (level == s->zstep_line[n]) {
+        return;                                 /* (no edge: axis_step()) */
+    }
+    s->zstep_line[n] = level;
     if (!level && !both) {
         return;
     }
@@ -11599,13 +11611,13 @@ static void board_pin_out(void *opaque, int chip_pin, int level)
             if (s->axis[i].motor_r > 0) {
                 s->motor[(pin & 0xff) % 16 / 4].stepped = true;     /* moved by its pin, not its rotor (rotor_steps()) */
             }
-            axis_step(s, i, level);
+            axis_step(s, i, level > 0);
             return;
         }
     }
     for (i = 1; i < d->nz; i++) {
         if (pin == d->zmotor[i].step_pin && level >= 0) {
-            zmotor_step(s, i, level);
+            zmotor_step(s, i, level > 0);
             return;
         }
     }
