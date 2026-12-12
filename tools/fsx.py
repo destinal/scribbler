@@ -637,6 +637,74 @@ def expected(profile, dist, corexy, w_rad, what):
     return out
 
 
+def term_size(profile, dist, v, elec_mm, last_way=1):
+    """a motor term's size (its own unit) and what it adds to its phase (rad) at its motor's signed speed v (mm/s, +:
+    the count going up), as the emulator has it (fieldshaper_model.c.inc fs_term_size()): "source", "moving",
+    "speeds" and the profile's "motors" block.  elec_mm: the motor's electrical period (four full steps)"""
+    kind = dist.get("kind", "motor")
+    amp = dist.get("um") if kind in ("motor", "belt") else dist.get("mms2")
+    amp = amp or 0.0
+    src, moving, table = dist.get("source", "drive"), dist.get("moving"), dist.get("speeds")
+    if kind not in ("motor", "ripple") or (src == "drive" and not moving and not table):
+        return amp, 0.0
+    way = 1 if v > 0 else -1 if v < 0 else (last_way or 1)
+    if moving and (moving == "+") != (way > 0):
+        return 0.0, 0.0
+    h = dist.get("harmonic", 1)
+    ph = math.radians(dist.get("phase_deg", 0))
+    if table:
+        a = abs(v)
+        if a <= table[0][0] or len(table) == 1:
+            sz, p = table[0][1], math.radians(table[0][2])
+        elif a >= table[-1][0]:
+            sz, p = table[-1][1], math.radians(table[-1][2])
+        else:
+            for lo, hi in zip(table, table[1:]):
+                if a <= hi[0]:
+                    f = (a - lo[0]) / (hi[0] - lo[0])
+                    dp = math.remainder(math.radians(hi[2] - lo[2]), 2 * math.pi)
+                    sz, p = lo[1] + f * (hi[1] - lo[1]), math.radians(lo[2]) + f * dp
+                    break
+        return sz, p - ph
+    motor = {"x": 0, "a": 0, "y": 1, "b": 1, "z": 2}.get(dist.get("motor", "x")[0], 3)
+    mm = {}
+    for name, val in (profile.get("motors") or {}).items():
+        if {"x": 0, "a": 0, "y": 1, "b": 1, "z": 2}.get(name.lower()[:1], 3) == motor:
+            mm = val
+    per = dist.get("per", "electrical")
+    period = elec_mm if per == "electrical" else dist.get("period_mm", 40.0 if per == "rev" else 2.0)
+    vc = mm.get("corner_mms", 0)
+    cur = 1 / math.sqrt(1 + (v / vc) ** 2) if vc > 0 else 1.0
+    if src == "rotor":
+        delta = way * math.asin(min(0.9, math.sin(math.radians(mm.get("friction_deg", 0) + mm.get("drag_deg", 0) * abs(v) / 100)) / cur))
+        return amp / (cur * math.cos(delta)), -h * delta * elec_mm / period
+    if src == "emf":
+        return amp * abs(v) / 100, -h * 2 * math.pi * v / period * mm.get("lag_us", 0) * 1e-6 + (math.pi if way < 0 else 0)
+    return amp, 0.0
+
+
+def motor_speed_fn(x, motor):
+    """the motor's mean speed over a span (mm/s, + its count going up) and its electrical period (mm), from its steps"""
+    import bisect
+    st = x.steps(motor)
+    times = [s[0] for s in st]
+    spm = (x.motor_info(motor) or {}).get("steps_per_mm", 1.0)
+    per = None
+    for c in x.chips.values():
+        for r in c["recs"]["step"]:
+            if r[1] == motor and r[7]:
+                per = r[7]
+                break
+    elec = 1024.0 / ((per or 16) * spm)
+
+    def f(t0, t1):
+        i, j = bisect.bisect_right(times, t0) - 1, bisect.bisect_right(times, t1) - 1
+        if i < 0 or j < 0 or t1 <= t0:
+            return None
+        return (st[j][7] - st[i][7]) / spm / ((t1 - t0) / 1e9)
+    return f, elec
+
+
 def term_angle_fn(x, dist, corexy):
     """the term's angle at a time, as the emulator has it (fieldshaper_model.c.inc fs_angle()): a function of t_ns"""
     import bisect
@@ -675,6 +743,10 @@ def kat(x, profile, window_s=0.25, min_cycles=4):
         planted = dist.get("um") if kind in ("motor", "belt") else dist.get("mms2")
         ang = term_angle_fn(x, dist, corexy)
         res = {"term": n, "kind": kind, "planted": planted, "planted_phase_deg": dist.get("phase_deg", 0)}
+        speedy = kind in ("motor", "ripple") and (dist.get("source", "drive") != "drive" or dist.get("moving") or dist.get("speeds"))
+        if speedy:
+            speed, elec = motor_speed_fn(x, {"x": 0, "a": 0, "y": 1, "b": 1, "z": 2}.get(dist.get("motor", "x")[0], 3))
+            res["changes_with_speed"] = True
         for src in ("head", "sensor"):
             if src == "head":
                 pts = [(h[0], h[3], h[4]) for h in head]
@@ -746,6 +818,13 @@ def kat(x, profile, window_s=0.25, min_cycles=4):
                         proj = lambda p, axis=axis: p[1 + axis]
                         ex = e[axis]
                     ex *= planted if planted else 1.0
+                    if speedy:
+                        # the term's size and phase at this window's speed and direction, against its planted ones
+                        v = speed(w[0][0], w[-1][0])
+                        if v is None:
+                            continue
+                        sz, dp = term_size(profile, dist, v, elec)
+                        ex *= (sz / planted if planted else 0.0) * cmath.exp(1j * dp)
                     if abs(ex) < 1e-12:
                         continue
                     sc = sum(proj(p) * math.cos(v) for p, v in zip(w, a))

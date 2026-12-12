@@ -108,8 +108,8 @@ fn table(v: &Value, nx: usize, ny: usize, what: &str, positive: bool) -> Result<
 pub fn check_profile(v: &Value) -> Result<Value> {
     let o = v.as_object().ok_or_else(|| anyhow!("resonance: an object {{\"modes\": [...]}}"))?;
     for k in o.keys() {
-        if !matches!(k.as_str(), "modes" | "sources" | "about" | "disturbances" | "sensor") {
-            bail!("resonance: no key \"{k}\" (modes, sources, about, disturbances, sensor)");
+        if !matches!(k.as_str(), "modes" | "sources" | "about" | "disturbances" | "motors" | "sensor") {
+            bail!("resonance: no key \"{k}\" (modes, sources, about, disturbances, motors, sensor)");
         }
     }
     let modes = o.get("modes").and_then(Value::as_array).ok_or_else(|| anyhow!("resonance: \"modes\", a list"))?;

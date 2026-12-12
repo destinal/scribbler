@@ -41,6 +41,7 @@ static void follow_advance(ResFollow *a, double *out);
 static void vib_json_path(GString *o, const char *path);
 
 #define TMC_GCONF       0x00
+#define TMC_TSTEP       0x12
 #define TMC_MSCNT       0x6a
 #define TMC_MSCURACT    0x6b
 #define FS_SUB_NS       (20 * SCALE_US)        /* a fan's force: sub-steps of the model */
@@ -59,6 +60,11 @@ typedef struct FsExport {
 } FsExport;
 
 static int fs_mscnt[NDRIVER];           /* each driver's MSCNT (this emulator's drivers) */
+static int64_t fs_drv_step[NDRIVER];    /* ... the time of its last step pulse (this emulator's, ns; 0: none yet) */
+static int64_t fs_drv_gap[NDRIVER];     /* ... and the time from the one before (0: none) */
+static int64_t fs_x_last[4];            /* each motor's last step and its speed, for the export's position errors */
+static double fs_x_v[4];
+static int fs_x_dir[4];
 static FsExport *fs_x;                  /* the export, while it writes */
 
 /* the profile whose terms the motors have: the first accelerometer's that has any (NULL: none) */
@@ -101,6 +107,36 @@ static bool fs_driver_reg(Driver *d, int reg, uint32_t *v)
     }
     *v = reg == TMC_MSCNT ? (uint32_t)fs_mscnt[i] : fs_mscuract(fs_mscnt[i], NULL, NULL);
     return true;
+}
+
+/*
+ * What the driver says of its motor (fs_drv_motion()): TSTEP, and DRV_STATUS's stst, stealth and CS_ACTUAL, from the
+ * time since its last step pulse and the gap before that, as the chip measures them with its own clock (a TMC2209's
+ * 12 MHz, a TMC2240's 12.5 MHz).  tstep, drv_status: NULL for none.
+ */
+static void fs_driver_motion(Driver *d, uint32_t *tstep, uint32_t *drv_status)
+{
+    int i = d - d->board->driver;
+    bool spi = d->version == 0x40;
+    FsDrvRegs r = {
+        .gconf = d->reg[TMC_GCONF], .ihold_irun = d->reg[0x10], .tpowerdown = d->reg[0x11], .tpwmthrs = d->reg[0x13],
+        .mres = fs_mres(d), .fclk = spi ? 12.5e6 : 12e6, .tmc2240 = spi,
+    };
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint32_t t, st;
+
+    if (i >= 0 && i < NDRIVER && fs_drv_step[i]) {
+        r.since_ns = MAX(0, now - fs_drv_step[i]);
+        r.gap_ns = fs_drv_gap[i];
+        r.stepped = true;
+    }
+    st = fs_drv_motion(&r, &t);
+    if (tstep) {
+        *tstep = t;
+    }
+    if (drv_status) {
+        *drv_status = st;
+    }
 }
 
 /* the motors as the terms need them, with the electrical phases the stepping chips published */
@@ -166,6 +202,15 @@ static void fs_step(BoardState *s, int axis, bool up, int64_t was)
     bool dir_high = up != a->dir_low_is_up, counted = false;
     int mscnt = 0, step = 0;
 
+    if (axis < 4) {
+        fs_speed_step(&fs_x_last[axis], &fs_x_v[axis], &fs_x_dir[axis], clock_shared_now(), now - was, a->steps_per_mm);
+    }
+    if (a->driver >= 0 && a->driver < NDRIVER) {
+        int64_t t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+        fs_drv_gap[a->driver] = fs_drv_step[a->driver] ? t - fs_drv_step[a->driver] : 0;
+        fs_drv_step[a->driver] = t;
+    }
     if (a->driver >= 0 && a->driver < NDRIVER && axis < 4) {
         Driver *d = &s->driver[a->driver];
         bool shaft = fs_shaft(d);
@@ -198,6 +243,8 @@ static void fs_step(BoardState *s, int axis, bool up, int64_t was)
         }
         if (p) {
             fs_motors(s, &m);
+            memcpy(m.v, fs_x_v, sizeof(m.v));
+            memcpy(m.dir, fs_x_dir, sizeof(m.dir));
             err = fs_motor_error(p, &m, axis, cnt);
         }
         fs_le16(r + 10, (dir_high ? 1 : 0) | (now > was ? 2 : 0) | (now == was ? 4 : 0) | (counted ? 8 : 0));
@@ -234,10 +281,20 @@ static void fs_place(ResFollow *a, const int64_t *cnt, double *u)
         return;
     }
     fs_motors(a->board, &m);
+    m.v[0] = a->fs.v[0];
+    m.v[1] = a->fs.v[1];
+    m.dir[0] = a->fs.dir[0];
+    m.dir[1] = a->fs.dir[1];
     fs_counts(a, cnt, all);
     fs_terms(p, &m, all, 0, 0, FS_NO_FANS, a->fs.du, p->force ? a->fs.f : NULL);
     u[0] += a->fs.du[0];
     u[1] += a->fs.du[1];
+}
+
+/* follow_advance(): X's or Y's motor (i) has stepped at t (ns), its count moved by delta - its speed for the terms */
+static void fs_moved(ResFollow *a, int i, int64_t t, int64_t delta)
+{
+    fs_speed_step(&a->fs.step_t[i], &a->fs.v[i], &a->fs.dir[i], t, delta, a->board->axis[i].steps_per_mm);
 }
 
 /* a fan's force at shared time t (ns), added to the motors' (a->fs.f) */

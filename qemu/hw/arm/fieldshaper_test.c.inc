@@ -42,6 +42,8 @@ static void fs_run(FsRun *r, double (*ref)(const FsRun *r, double t))
     memset(&m, 0, sizeof(m));
     m.steps_per_mm[0] = m.steps_per_mm[1] = m.steps_per_mm[2] = m.steps_per_mm[3] = spm;
     m.inc[0] = m.inc[3] = -16;                  /* 16 microsteps, DIR high going up: MSCNT down */
+    m.v[0] = r->v;                              /* (going up all the time: its speed for the terms) */
+    m.dir[0] = 1;
     res_coef(&p.m[0], 0, 0, &c[0]);
     fs_terms(&r->p, &m, cnt, 0, 0, FS_NO_FANS, du, f);
     u[0] = du[0];
@@ -214,5 +216,147 @@ static void test_fieldshaper(void)
                   "known answer, %s: %.3f um at %.1f deg, the model's own response %.3f um at %.1f deg",
                   k[i].what, r.amp, r.phase_deg, want, want_ph);
         }
+    }
+    /* how a motor term goes with speed and direction (fs_term_size()): 16 microsteps, 80 a mm: 0.8 mm a period */
+    {
+        FsProfile p;
+        FsMotors m;
+        FsDist *d = &p.d[0];
+        double dp, a, I = 1 / sqrt(1 + (200.0 / 150) * (200.0 / 150)), delta = asin(sin(15 * M_PI / 180) / I);
+
+        memset(&p, 0, sizeof(p));
+        memset(&m, 0, sizeof(m));
+        m.steps_per_mm[0] = 80;
+        m.inc[0] = -16;
+        p.n = 1;
+        p.mot[0] = (FsMotorModel){ .friction_deg = 3, .drag_deg = 6, .corner_mms = 150, .lag_us = 50 };
+        *d = (FsDist){ .kind = FS_POS, .per = FS_PER_ELEC, .motor = 0, .harmonic = 4, .amp = 2, .phase = 1 };
+        m.v[0] = 200;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(a == 2 && dp == 0, "speed: a drive term is the same at 200 mm/s (%.3f um, %+.3f rad)", a, dp);
+        d->source = FS_SRC_ROTOR;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(fabs(a - 2 / (I * cos(delta))) < 1e-9 && fabs(dp + 4 * delta) < 1e-9,
+              "speed: a rotor term at +200 mm/s: load angle %.2f deg, %.3f um at %+.1f deg", delta * 180 / M_PI, a, dp * 180 / M_PI);
+        m.v[0] = -200;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(fabs(a - 2 / (I * cos(delta))) < 1e-9 && fabs(dp - 4 * delta) < 1e-9, "speed: ... at -200 mm/s the other way (%+.1f deg)",
+              dp * 180 / M_PI);
+        m.v[0] = 0;
+        m.dir[0] = -1;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(fabs(dp - 4 * 3 * M_PI / 180) < 1e-9 && fabs(a - 2 / cos(3 * M_PI / 180)) < 1e-9,
+              "speed: ... standing after going down: friction's load angle alone (%+.2f deg)", dp * 180 / M_PI);
+        d->source = FS_SRC_EMF;
+        d->harmonic = 2;
+        m.v[0] = 200;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(fabs(a - 4) < 1e-9 && fabs(dp + 2 * 2 * M_PI * 250 * 50e-6) < 1e-9, "speed: an EMF term at +200 mm/s: twice its size at 100, "
+              "late by 50 us at 2 x 250 Hz (%+.2f deg)", dp * 180 / M_PI);
+        m.v[0] = -200;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(fabs(a - 4) < 1e-9 && fabs(remainder(dp - M_PI - 2 * 2 * M_PI * 250 * 50e-6, 2 * M_PI)) < 1e-9,
+              "speed: ... at -200 mm/s its sign turned and its lag the other way (%+.2f deg)", dp * 180 / M_PI);
+        d->source = FS_SRC_DRIVE;
+        d->moving = 1;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(a == 0, "speed: a term planted for going up only is not there going down");
+        d->moving = 0;
+        d->nspeed = 3;
+        d->speed[0][0] = 10, d->speed[0][1] = 1, d->speed[0][2] = 170 * M_PI / 180;
+        d->speed[1][0] = 50, d->speed[1][1] = 3, d->speed[1][2] = -170 * M_PI / 180;
+        d->speed[2][0] = 150, d->speed[2][1] = 2, d->speed[2][2] = 0;
+        m.v[0] = -30;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(fabs(a - 2) < 1e-9 && fabs(remainder(d->phase + dp - M_PI, 2 * M_PI)) < 1e-9,
+              "speed: a planted table, half way from 10 to 50 mm/s: 2 um at 180 deg the short way round (%.3f, %+.1f)", a,
+              (d->phase + dp) * 180 / M_PI);
+        m.v[0] = 400;
+        a = fs_term_size(&p, d, &m, &dp);
+        CHECK(a == 2 && fabs(d->phase + dp) < 1e-9, "speed: ... held beyond its last point");
+    }
+    /* the speed a term goes with: a motor stepping at 80 steps a mm, every 125 us (100 mm/s), then down at 50 mm/s */
+    {
+        int64_t last = 0, t = 1000000000;
+        double v = 0;
+        int dir = 0, k;
+
+        for (k = 0; k < 400; k++, t += 125000) {
+            fs_speed_step(&last, &v, &dir, t, 1, 80);
+        }
+        CHECK(fabs(v - 100) < 0.01 && dir == 1, "speed: steps every 125 us at 80 a mm are 100 mm/s (%.3f)", v);
+        for (k = 0; k < 400; k++, t += 250000) {
+            fs_speed_step(&last, &v, &dir, t, -1, 80);
+        }
+        CHECK(fabs(v + 50) < 0.01 && dir == -1, "speed: ... and down every 250 us, -50 mm/s (%.3f)", v);
+        fs_speed_step(&last, &v, &dir, t + 2000000000, 1, 80);
+        CHECK(fabs(v) < 0.01, "speed: a step after two seconds standing is a start from rest (%.3f)", v);
+    }
+    /* known answer with the speed: a rotor term at 20 mm/s (H2: 50 Hz, at the mode), at its own size and phase there */
+    {
+        FsRun r;
+        FsDist *d = &r.p.d[0];
+        FsMotors m;
+        double want, want_ph, dp, size, W;
+
+        memset(&r, 0, sizeof(r));
+        r.v = 20;
+        r.hz = 52;
+        r.damping = 0.07;
+        r.settle_s = 0.6;
+        r.span_s = 1.0;
+        r.p.n = 1;
+        r.p.speed = true;
+        r.p.mot[0] = (FsMotorModel){ .friction_deg = 3, .drag_deg = 30, .corner_mms = 15 };
+        *d = (FsDist){ .kind = FS_POS, .per = FS_PER_ELEC, .motor = 0, .harmonic = 2, .amp = 1.5, .phase = 40 * M_PI / 180,
+                       .source = FS_SRC_ROTOR };
+        memset(&m, 0, sizeof(m));
+        m.steps_per_mm[0] = 80;
+        m.inc[0] = -16;
+        m.v[0] = 20;
+        size = fs_term_size(&r.p, d, &m, &dp);
+        W = 2 * 2 * M_PI * 20 / 0.8;
+        fs_expect(r.hz, r.damping, W, size, 1 / (20.0 * 80) / 2, true, &want, &want_ph);
+        fs_run(&r, fs_ref_elec);
+        want_ph += dp * 180 / M_PI;                 /* (the reference is the planted phase: dp on top) */
+        CHECK(fabs(r.amp - want) < 0.02 * want + 0.01 && fabs(fs_wrap_deg(r.phase_deg - want_ph)) < 2,
+              "known answer, a rotor term at 20 mm/s (load angle %.1f deg): %.3f um at %.1f deg, the model's %.3f um at %.1f deg",
+              -dp / 2 * 180 / M_PI, r.amp, r.phase_deg, want, want_ph);
+    }
+    /* the driver's view of the motion (fs_drv_motion()): a TMC2209 at 12 MHz, 16 microsteps, spreadCycle */
+    {
+        FsDrvRegs r = { .gconf = 1 << 2, .ihold_irun = 8 << 16 | 20 << 8 | 10, .tpowerdown = 20, .mres = 4, .fclk = 12e6 };
+        uint32_t st, ts;
+
+        st = fs_drv_motion(&r, &ts);
+        CHECK(st == (1u << 31 | 10 << 16) && ts == 0xfffff, "driver: before any step, standing, hold current (%08x, TSTEP %u)", st, ts);
+        r.stepped = true;
+        r.gap_ns = 125000;                          /* 100 mm/s at 80 steps a mm */
+        r.since_ns = 50000;
+        st = fs_drv_motion(&r, &ts);
+        CHECK(st == 20u << 16 && ts == 93, "driver: moving in spreadCycle: not standing, not stealthChop, run current (%08x, TSTEP %u)",
+              st, ts);
+        r.gconf = 0;                                /* stealthChop, switching to spreadCycle above TSTEP 200 */
+        r.tpwmthrs = 200;
+        st = fs_drv_motion(&r, NULL);
+        CHECK(st == 20u << 16, "driver: stealthChop set, but faster than TPWMTHRS: spreadCycle (%08x)", st);
+        r.gap_ns = 500000;                          /* 25 mm/s: TSTEP 375 */
+        st = fs_drv_motion(&r, &ts);
+        CHECK(st == (1u << 30 | 20u << 16) && ts == 375, "driver: ... slower than TPWMTHRS: stealthChop (%08x, %u)", st, ts);
+        r.since_ns = 100000000;                     /* 100 ms after the last step: past 2^20 clocks, still in TPOWERDOWN */
+        st = fs_drv_motion(&r, &ts);
+        CHECK(st == (1u << 31 | 1u << 30 | 20u << 16) && ts == 0xfffff, "driver: standing still, the run current kept (%08x)", st);
+        r.since_ns = (int64_t)(((1 << 20) + 20.0 * (1 << 18) + 3.5 * 8 * (1 << 18)) / 12e6 * 1e9);
+        st = fs_drv_motion(&r, NULL);
+        CHECK((st >> 16 & 31) == 16, "driver: then down a step every IHOLDDELAY x 2^18 clocks (%u after 3.5 delays)", st >> 16 & 31);
+        r.since_ns = 5000000000;
+        st = fs_drv_motion(&r, NULL);
+        CHECK((st >> 16 & 31) == 10, "driver: ... to the hold current (%u)", st >> 16 & 31);
+        r.tmc2240 = true;                           /* a TMC2240: en_pwm_mode, stealth in bit 14 */
+        r.gconf = 1 << 2;
+        r.tpwmthrs = 0;
+        r.since_ns = 1000;
+        st = fs_drv_motion(&r, NULL);
+        CHECK(st == (1u << 14 | 20u << 16), "driver: a TMC2240 with en_pwm_mode moving: stealthChop in its bit 14 (%08x)", st);
     }
 }

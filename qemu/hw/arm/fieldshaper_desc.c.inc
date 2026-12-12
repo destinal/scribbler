@@ -3,9 +3,40 @@
  * A resonance profile's "disturbances" and "sensor" (fieldshaper_model.c.inc says what they are; the host's
  * resonance.rs checks them first): {"kind": "motor" | "belt" | "ripple" | "extruder" | "fan", "motor": "x" | "y" |
  * "a" | "b" | "z" | "e", "per": "electrical" | "rev" | "mm", "period_mm", "harmonic", "um" (a position error) or
- * "mms2" (a force), "phase_deg", "dir": [x, y, z] (a force's), "fan", "hz", "plane": [[x, y, z], [x, y, z]] (a fan's)},
- * and {"odr_error_ppm", "delay_us", "jitter_us"}.
+ * "mms2" (a force), "phase_deg", "dir": [x, y, z] (a force's), "fan", "hz", "plane": [[x, y, z], [x, y, z]] (a fan's),
+ * "source": "drive" | "rotor" | "emf", "moving": "+" | "-", "speeds": [[mm/s, um, phase_deg], ...] (a motor's or
+ * ripple's)}, "motors": {"a": {"friction_deg", "drag_deg", "corner_mms", "lag_us"}, ...}, and {"odr_error_ppm",
+ * "delay_us", "jitter_us"}.
  */
+
+/* the motor a name is: x or a 0, y or b 1, z 2, e 3 */
+static int fs_motor_named(const char *motor)
+{
+    return strchr("xa", motor[0]) ? 0 : strchr("yb", motor[0]) ? 1 : motor[0] == 'z' ? 2 : 3;
+}
+
+/* a motor term's "source", "moving" and "speeds" (4. in fieldshaper_model.c.inc) */
+static void fs_desc_speed(const QDict *x, FsDist *d, FsProfile *fp)
+{
+    const char *src = qdict_get_try_str(x, "source") ?: "drive", *moving = qdict_get_try_str(x, "moving") ?: "";
+    const QList *t = qdict_get_qlist(x, "speeds");
+    int i;
+
+    d->source = !strcmp(src, "rotor") ? FS_SRC_ROTOR : !strcmp(src, "emf") ? FS_SRC_EMF : FS_SRC_DRIVE;
+    d->moving = moving[0] == '+' ? 1 : moving[0] == '-' ? -1 : 0;
+    for (i = 0; t && i < FS_NSPEED && desc_sublist(t, i); i++) {
+        const QList *pt = desc_sublist(t, i);
+
+        d->speed[i][0] = fabs(desc_item(pt, 0, 0));
+        d->speed[i][1] = desc_item(pt, 1, 0);
+        d->speed[i][2] = desc_item(pt, 2, 0) * M_PI / 180;
+        if (i && d->speed[i][0] <= d->speed[i - 1][0]) {
+            break;                                  /* (the host's check has them rising) */
+        }
+    }
+    d->nspeed = i;
+    fp->speed |= d->source != FS_SRC_DRIVE || d->moving || d->nspeed;
+}
 
 static void fs_vec(const QList *l, double *v)
 {
@@ -19,7 +50,7 @@ static void fs_vec(const QList *l, double *v)
 static void fs_desc_profile(const QDict *o, ResProfile *p)
 {
     const QList *l = qdict_get_qlist(o, "disturbances");
-    const QDict *sen = qdict_get_qdict(o, "sensor");
+    const QDict *sen = qdict_get_qdict(o, "sensor"), *mot = qdict_get_qdict(o, "motors");
     const QListEntry *e;
     FsProfile *fp;
 
@@ -27,6 +58,19 @@ static void fs_desc_profile(const QDict *o, ResProfile *p)
         return;
     }
     fp = g_new0(FsProfile, 1);
+    if (mot) {
+        const QDictEntry *me;
+
+        for (me = qdict_first(mot); me; me = qdict_next(mot, me)) {
+            const QDict *x = qobject_to(QDict, qdict_entry_value(me));
+            FsMotorModel *mm = &fp->mot[fs_motor_named(qdict_entry_key(me))];
+
+            mm->friction_deg = desc_num(x, "friction_deg", 0);
+            mm->drag_deg = desc_num(x, "drag_deg", 0);
+            mm->corner_mms = desc_num(x, "corner_mms", 0);
+            mm->lag_us = desc_num(x, "lag_us", 0);
+        }
+    }
     if (l) {
         QLIST_FOREACH_ENTRY(l, e) {
             const QDict *x = qobject_to(QDict, qlist_entry_obj(e));
@@ -39,7 +83,7 @@ static void fs_desc_profile(const QDict *o, ResProfile *p)
             kind = qdict_get_try_str(x, "kind") ?: "motor";
             motor = qdict_get_try_str(x, "motor") ?: "x";
             per = qdict_get_try_str(x, "per") ?: "electrical";
-            d->motor = strchr("xa", motor[0]) ? 0 : strchr("yb", motor[0]) ? 1 : motor[0] == 'z' ? 2 : 3;
+            d->motor = fs_motor_named(motor);
             d->harmonic = desc_num(x, "harmonic", 1);
             d->phase = desc_num(x, "phase_deg", 0) * M_PI / 180;
             d->kind = FS_POS;
@@ -69,6 +113,9 @@ static void fs_desc_profile(const QDict *o, ResProfile *p)
                     d->plane[0][0] = d->plane[1][2] = 1;    /* (turning in X and Z) */
                 }
                 fp->fan = true;
+            }
+            if (!strcmp(kind, "motor") || !strcmp(kind, "ripple")) {
+                fs_desc_speed(x, d, fp);
             }
             fp->force |= d->kind == FS_FORCE;
             fp->n++;

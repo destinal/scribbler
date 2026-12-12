@@ -6929,7 +6929,9 @@ static void driver_reply(Driver *wire, int reg, uint8_t ans[8])
     if (reg == IOIN) {
         v = d->version << 24 | 0x40;
     } else if (reg == DRV_STATUS) {
-        v = 0xc0000000 | (d->reg[0x10] & 0x1f) << 16;   /* standing still, quiet mode, the hold current */
+        fs_driver_motion(d, NULL, &v);                  /* standing still or not, stealthChop or not, the current */
+    } else if (reg == TMC_TSTEP) {
+        fs_driver_motion(d, &v, NULL);
     } else {
         fs_driver_reg(d, reg, &v);                      /* MSCNT, MSCURACT */
     }
@@ -7152,8 +7154,9 @@ static void driver_stall_end(void *opaque)
  * the register's address, its top bit set to write, and four bytes of data.  What comes back
  * with it is the answer to the datagram BEFORE: a status byte, and the data of the register
  * that one read (or the data it wrote) - so Klipper reads a register by asking twice.
- * IOIN (0x04) has the chip's version in its top byte (0x40); DRV_STATUS (0x6f) says "standing
- * still".  A stall is told on the DIAG0 pin (driver_stall()), not here.
+ * IOIN (0x04) has the chip's version in its top byte (0x40); DRV_STATUS (0x6f) and TSTEP (0x12)
+ * follow the motor's motion (fs_drv_motion()), and so does the status byte's "standing still".
+ * A stall is told on the DIAG0 pin (driver_stall()), not here.
  */
 #define TMC2240_IOIN    0x04
 
@@ -7164,7 +7167,7 @@ static uint8_t driver_spi_byte(Driver *d, uint8_t out)
     d->spi_in[d->spi_n++] = out;
     if (d->spi_n == 5) {
         int reg = d->spi_in[0] & 0x7f;
-        uint32_t v;
+        uint32_t v, st;
 
         d->spi_n = 0;
         if (d->spi_in[0] & 0x80) {
@@ -7174,11 +7177,14 @@ static uint8_t driver_spi_byte(Driver *d, uint8_t out)
         if (reg == TMC2240_IOIN) {
             v = (uint32_t)d->version << 24;
         } else if (reg == DRV_STATUS) {
-            v = 0x80000000 | (d->reg[0x10] & 0x1f) << 16;       /* standing still, the hold current */
+            fs_driver_motion(d, NULL, &v);                      /* standing still or not, stealthChop or not, the current */
+        } else if (reg == TMC_TSTEP) {
+            fs_driver_motion(d, &v, NULL);
         } else {
             fs_driver_reg(d, reg, &v);                          /* MSCNT, MSCURACT */
         }
-        d->spi_out[0] = 0x08;                   /* status: standing still, no error, no reset since */
+        fs_driver_motion(d, NULL, &st);
+        d->spi_out[0] = st >> 31 ? 0x08 : 0;    /* status: standing still (or not), no error, no reset since */
         stl_be_p(d->spi_out + 1, v);
     }
     return back;
@@ -8456,6 +8462,7 @@ static void follow_advance(ResFollow *a, double *out)
             follow_place(a, a->cnt, u);
             u[2] = span > 0 ? a->z_was + (z1 - a->z_was) * (te[i] - a->res_t) / span : z1;
             fs_segment(a, c, t, te[i], u);
+            fs_moved(a, i, te[i], pe[i] - a->cnt[i]);
             a->cnt[i] = pe[i];
             a->xyh_seen[i]++;
             follow_place(a, a->cnt, u);

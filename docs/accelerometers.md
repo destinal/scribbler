@@ -393,6 +393,23 @@ Checked on an emulated K1C, whose X and Y drivers run at 32 microsteps (8 a puls
 Counting costs about 3.5 ns a pulse (measured on its own on this host); a K1C stepping at 150 mm/s
 makes about 48 000 pulses a second, so that is about 0.02 % of a core.
 
+### What the drivers report while the motor moves
+
+The emulated TMC2209 and TMC2240 also tell the firmware how the motor moves, as the chips do
+(TMC2209 datasheet, TSTEP and DRV_STATUS; the TMC2240's are alike). Until 2026-12-11 DRV_STATUS
+always said "standing still, stealthChop, hold current", so a tool that reads it while moving
+(a phase-correction plugin does, once per cruise) saw stealthChop on a spreadCycle driver.
+
+| Read | What it reports |
+|---|---|
+| `TSTEP` | the time between two 1/256 microsteps in the driver's clocks (12 MHz; the TMC2240's 12.5 MHz), from the step input: the gap between its last two pulses, or the time since the last once that's longer; 2^20 - 1 standing |
+| `stst` | standing still: 2^20 clocks (about 87 ms) after the last step pulse; the TMC2240's SPI status byte says the same |
+| `stealth` | stealthChop is on (a TMC2209's `en_spreadcycle` clear, a TMC2240's `en_pwm_mode` set) and the motor is no faster than `TPWMTHRS` (`TSTEP >= TPWMTHRS`; 0 means no limit) |
+| `CS_ACTUAL` | `IRUN` while moving and for `TPOWERDOWN` x 2^18 clocks after `stst`, then one step down every `IHOLDDELAY` x 2^18 clocks to `IHOLD`; `IHOLD` before the first step |
+
+Not modelled: CoolStep (with it on, a real driver lowers the current while the load is light), and
+the temperature, short-circuit and open-load flags, which stay 0.
+
 ### Planted disturbances
 
 A resonance profile can carry a `disturbances` list. Each term is a sine with an amplitude and a
@@ -431,6 +448,50 @@ How they enter the model:
 
 The stand-alone test checks each kind against the answer a mass on a spring must give: planted
 at a known amplitude and phase, found again within 2 % and 2° (`qemu/hw/arm/fieldshaper_test.c.inc`).
+
+### Errors that change with speed and direction
+
+A real motor's error isn't the same at every speed: its size and phase move with the load angle
+and the back-EMF, and differ by direction, which is why a phase-correction tool keeps a table per
+speed and direction. A term without the keys below is the same at every speed, as before. With
+them, scribbler models where the error comes from, because that decides how it changes.
+
+What a step-timing correction has to cancel is the error as the step commands see it. So what
+matters is whether a source enters the motor the way the steps do:
+
+| `source` | What it stands for | How it changes |
+|---|---|---|
+| `drive` (default) | the driver's own waveform: its sine table, a mismatch between the two coils, a current offset | Not at all. It's made from the commanded angle, so it goes through the current loop and the rotor exactly as the steps and any correction do: a lag or a drop in current shifts both alike |
+| `rotor` | a torque tied to the rotor's own angle: detent torque, the magnetic circuit's non-linearity | The rotor trails the current by the load angle δ: `sin δ = sin(friction_deg + drag_deg · v/100) / I(v)`, held below 0.9. The term sits at the rotor's angle, so its phase moves by −h·δ, one way going up and the other way going down, and its size grows to `um / (I(v) cos δ)`, since the magnetic spring holding the rotor weakens |
+| `emf` | the back-EMF's own harmonics, which the current loop doesn't fully reject | It grows with speed (`um` is its size at 100 mm/s), changes sign with direction (half a turn more going down), and lags by the current loop's delay: −h·ω·`lag_us` |
+
+`I(v) = 1 / sqrt(1 + (v / corner_mms)²)` is the current the driver keeps once the back-EMF uses up
+its supply voltage (without `corner_mms` it never falls). The motor's values go in a `motors`
+block; δ is in electrical degrees:
+
+    "motors": {"a": {"friction_deg": 3, "drag_deg": 8, "corner_mms": 150, "lag_us": 60}}
+
+Two more keys on a `motor` or `ripple` term:
+
+- `moving`: `"+"` or `"-"`: the term acts only while its motor turns that way (its count going up
+  or down; up is Klipper's positive direction for that stepper).
+- `speeds`: `[[mm/s, um, phase_deg], ...]`, a measured table instead of the model, by the motor's
+  speed, linear in between (the phase the shorter way round) and held beyond the ends. With
+  `moving`, a table for each direction. A phase-correction plugin's own calibration table, with
+  the sign flipped (phase + 180°), is such a table.
+
+The speed is each motor's step rate smoothed over 3 ms, about what the rotor's inertia does.
+A pure delay in the current loop doesn't change the correction on its own: it delays the error and
+the correction alike, which is why `lag_us` only acts on `emf` terms here.
+
+Why the default stays constant: real calibrations show the driver's waveform errors (mostly H1
+and H2) nearly flat over speed, and the plugin's own documentation says so. The speed dependence
+comes from the other sources, and a profile has to say how big they are; nothing in the default
+model guesses that.
+
+The stand-alone test checks each source's size and phase at given speeds and both directions, the
+table's interpolation, and a `rotor` term at 20 mm/s through the mode against the answer a mass
+on a spring gives.
 
 ### The sensor's timing
 

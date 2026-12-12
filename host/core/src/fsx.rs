@@ -509,6 +509,60 @@ pub fn check_profile(o: &serde_json::Map<String, Value>, out: &mut serde_json::M
         r.resize(3, json!(0.0));
         Ok(Value::Array(r))
     };
+    // a planted table: [[mm/s, um, phase_deg], ...], the speeds rising
+    let speeds = |v: &Value, w: &str| -> Result<Value> {
+        let a = v.as_array().filter(|a| (1..=32).contains(&a.len())).ok_or_else(|| anyhow!("{w}: 1 to 32 points [mm/s, um, phase_deg]"))?;
+        let mut last = -1.0;
+        let mut out = Vec::new();
+        for (i, p) in a.iter().enumerate() {
+            let wp = format!("{w}[{i}]");
+            let p = p.as_array().filter(|p| p.len() == 3).ok_or_else(|| anyhow!("{wp}: [mm/s, um, phase_deg]"))?;
+            let (s, um, ph) = (num(&p[0], &wp)?, num(&p[1], &wp)?, num(&p[2], &wp)?);
+            if s < 0.0 || s <= last || s > 2000.0 {
+                bail!("{wp}: speeds rising from 0 to 2000 mm/s, not {s} after {last}");
+            }
+            if um.abs() > 1e6 {
+                bail!("{wp}: a size up to 1000000 (um, or mm/s^2 on a ripple term), not {um}");
+            }
+            last = s;
+            out.push(json!([s, um, ph]));
+        }
+        Ok(Value::Array(out))
+    };
+    if let Some(m) = o.get("motors") {
+        let m = m.as_object().ok_or_else(|| anyhow!("resonance.motors: an object {{\"a\": {{\"friction_deg\", ...}}, ...}}"))?;
+        let mut n = serde_json::Map::new();
+        for (name, v) in m {
+            let w = format!("resonance.motors.{name}");
+            let key = name.to_ascii_lowercase();
+            if !matches!(key.as_str(), "x" | "y" | "a" | "b" | "z" | "e") {
+                bail!("{w}: a motor, x, y, z or e (a, b: CoreXY's motors)");
+            }
+            let v =
+                v.as_object().ok_or_else(|| anyhow!("{w}: an object {{\"friction_deg\", \"drag_deg\", \"corner_mms\", \"lag_us\"}}"))?;
+            let mut mm = serde_json::Map::new();
+            for (k, x) in v {
+                let wk = format!("{w}.{k}");
+                let (lo, hi) = match k.as_str() {
+                    "friction_deg" | "drag_deg" => (0.0, 60.0),
+                    "corner_mms" => (0.0, 5000.0),
+                    "lag_us" => (0.0, 10_000.0),
+                    "about" => {
+                        mm.insert(k.clone(), x.clone());
+                        continue;
+                    }
+                    _ => bail!("{wk}: no such key (friction_deg, drag_deg, corner_mms, lag_us)"),
+                };
+                let x = num(x, &wk)?;
+                if !(lo..=hi).contains(&x) {
+                    bail!("{wk}: {lo} to {hi}, not {x}");
+                }
+                mm.insert(k.clone(), json!(x));
+            }
+            n.insert(key, Value::Object(mm));
+        }
+        out.insert("motors".into(), Value::Object(n));
+    }
     if let Some(l) = o.get("disturbances") {
         let l = l.as_array().ok_or_else(|| anyhow!("resonance.disturbances: a list of terms"))?;
         if l.len() > 16 {
@@ -520,9 +574,11 @@ pub fn check_profile(o: &serde_json::Map<String, Value>, out: &mut serde_json::M
             let d = d.as_object().ok_or_else(|| anyhow!("{w}: an object {{\"kind\", ...}}"))?;
             let kind = d.get("kind").map(|k| k.as_str().unwrap_or("?")).unwrap_or("motor");
             let keys: &[&str] = match kind {
-                "motor" => &["kind", "motor", "per", "period_mm", "harmonic", "um", "phase_deg", "about"],
+                "motor" => &["kind", "motor", "per", "period_mm", "harmonic", "um", "phase_deg", "source", "moving", "speeds", "about"],
                 "belt" => &["kind", "motor", "period_mm", "harmonic", "um", "phase_deg", "about"],
-                "ripple" => &["kind", "motor", "per", "period_mm", "harmonic", "mms2", "phase_deg", "dir", "about"],
+                "ripple" => {
+                    &["kind", "motor", "per", "period_mm", "harmonic", "mms2", "phase_deg", "dir", "source", "moving", "speeds", "about"]
+                }
                 "extruder" => &["kind", "per", "period_mm", "harmonic", "mms2", "phase_deg", "dir", "about"],
                 "fan" => &["kind", "fan", "hz", "harmonic", "mms2", "phase_deg", "plane", "about"],
                 _ => bail!("{w}.kind: motor (a position error), belt (a belt's teeth), ripple (torque ripple), extruder (the extruder's stepping) or fan (a fan's imbalance), not {kind}"),
@@ -575,6 +631,19 @@ pub fn check_profile(o: &serde_json::Map<String, Value>, out: &mut serde_json::M
                         .map(|x| json!(x))
                         .ok_or_else(|| anyhow!("{wk}: more than 0, up to 2000 Hz"))?,
                     "fan" => json!(v.as_u64().filter(|x| *x < 8).ok_or_else(|| anyhow!("{wk}: the fan's number, 0 to 7"))?),
+                    "source" => {
+                        if !matches!(v.as_str(), Some("drive" | "rotor" | "emf")) {
+                            bail!("{wk}: drive (the driver's waveform: the same at every speed), rotor (detent torque: moves with the load angle) or emf (the back-EMF's: grows with speed), not {v}");
+                        }
+                        v.clone()
+                    }
+                    "moving" => {
+                        if !matches!(v.as_str(), Some("+" | "-")) {
+                            bail!("{wk}: \"+\" (only while the motor's count goes up) or \"-\", not {v}");
+                        }
+                        v.clone()
+                    }
+                    "speeds" => speeds(v, &wk)?,
                     "dir" => vec3(v, &wk)?,
                     "plane" => {
                         let a =
@@ -739,6 +808,15 @@ mod tests {
         assert_eq!(ok["disturbances"][1]["kind"], "fan");
         assert_eq!(ok["sensor"]["odr_error_ppm"], 300.0);
         assert_eq!(crate::resonance::say(&ok), "own profile, 1 mode, 3 planted disturbances, its own sensor timing");
+        let ok = crate::resonance::check_profile(&json!({"modes": [{"hz": 50, "drive": [1, 0], "sense": [1, 0]}],
+            "motors": {"A": {"friction_deg": 3, "drag_deg": 6, "corner_mms": 150, "lag_us": 40}},
+            "disturbances": [{"kind": "motor", "motor": "a", "harmonic": 4, "um": 1.2, "phase_deg": 120, "source": "rotor"},
+                             {"kind": "motor", "motor": "a", "harmonic": 2, "um": 1, "source": "emf", "moving": "+"},
+                             {"kind": "motor", "motor": "b", "um": 1, "speeds": [[10, 2, 30], [100, 3, 60]]}]}))
+        .unwrap();
+        assert_eq!(ok["motors"]["a"]["corner_mms"], 150.0);
+        assert_eq!(ok["disturbances"][0]["source"], "rotor");
+        assert_eq!(ok["disturbances"][2]["speeds"][1], json!([100.0, 3.0, 60.0]));
         for bad in [
             json!({"disturbances": [{"kind": "wobble", "um": 1}]}),
             json!({"disturbances": [{"kind": "motor"}]}),
@@ -746,6 +824,12 @@ mod tests {
             json!({"disturbances": [{"kind": "motor", "motor": "q", "um": 1}]}),
             json!({"sensor": {"jitter_us": -1}}),
             json!({"sensor": {"late": 1}}),
+            json!({"disturbances": [{"kind": "motor", "um": 1, "source": "wind"}]}),
+            json!({"disturbances": [{"kind": "belt", "um": 1, "source": "rotor"}]}),
+            json!({"disturbances": [{"kind": "motor", "um": 1, "speeds": [[50, 1, 0], [20, 1, 0]]}]}),
+            json!({"disturbances": [{"kind": "motor", "um": 1, "moving": "up"}]}),
+            json!({"motors": {"q": {"lag_us": 1}}}),
+            json!({"motors": {"a": {"slip": 1}}}),
         ] {
             let mut p = bad.as_object().unwrap().clone();
             p.insert("modes".into(), json!([{"hz": 50, "drive": [1, 0], "sense": [1, 0]}]));
