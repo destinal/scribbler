@@ -4,6 +4,7 @@ What changed in each release of scribbler, newest first.
 
 ## Unreleased
 
+- **Simulated chips run Klipper v0.14:** they understand v0.14's new forms of `query_analog_in` (temperature readings sent in batches) and of I2C (`i2c_transfer`) alongside the old ones, so a simulated Octopus no longer stops at configuration under v0.14. Each chip uses the form its own firmware's dictionary has, as the real firmware of each version does. Not yet modelled: v0.14's `trigger_analog`, which an eddy probe's or a load cell's homing uses (docs/simulated-chip-families.md, "When Klipper changes a command").
 - **Live view in your browser (T113 printers: Hi, Ender-3 V4, K2 family, K3, SPARKX i7 and i8):** a new tweak, off unless chosen (`scribbler set ID browser_live_view=on`, or Settings in the printer window), shows the printer's own WebRTC camera page (port 8000, also in the window's Network menu) in a browser on this computer. It's less faithful: scribbler changes the addresses in the printer's answer to a forwarded port on 127.0.0.1, so the video comes over TCP, which works with internet access off too. It also takes the H.264 formats numbered below 96 out of the browser's offer: current Chrome sends one, and the printer's webrtc_local crashes on it, on a real printer as well. Without the tweak the page still loads but shows no picture, because the emulator's network gives the browser no way to the printer's video (docs/fidelity.md, Cameras). The MJPEG views, Fluidd and Mainsail work either way.
 
 ## 0.1.29 - 2026-12-11

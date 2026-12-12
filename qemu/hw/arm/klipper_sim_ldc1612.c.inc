@@ -18,6 +18,10 @@
  *   i2c_write oid data                 bytes to the device; not acknowledged: "I2C START NACK"
  *   i2c_read oid reg read_len          the register's address written, then read_len bytes read:
  *                                      i2c_read_response oid response
+ *   i2c_transfer oid write read_len    (Klipper v0.14 on, in place of the two above) the bytes written,
+ *                                      then read_len read (0: a write alone): i2c_response oid
+ *                                      i2c_bus_status response - not acknowledged is status 3 (START
+ *                                      NACK) with no bytes, and the chip goes on: the host decides
  *   config_ldc1612 oid i2c_oid         (config_ldc1612_with_intb: the INTB line is not wired on the
  *                                      board's sensor - read as the sensor without it, by polling)
  *   query_ldc1612 oid rest_ticks       every rest_ticks a look: STATUS read (2 bytes at 0x18); if
@@ -37,11 +41,14 @@
  *   query_ldc1612_home_state oid       ldc1612_home_state oid homing trigger_clock
  * A look's reads take the bus's time (9 bit times a byte, at the bus's rate): the trigger's time
  * is when the last read is done, as on the chip.
- * Not modelled (the chip stops with an error naming the command): eddy-ng's *_ng commands.
+ * Not modelled (the chip stops with an error naming the command): eddy-ng's *_ng commands, and Klipper
+ * v0.14's homing on the coil through trigger_analog (ldc1612_attach_trigger_analog, trigger_analog_*),
+ * which replaced ldc1612_setup_home there.
  */
 
 /* the responses this family sends, as the firmware's dictionary has them */
 KS_RESPONSE(KR_I2C_READ, "i2c_read_response oid=%c response=%*s");
+KS_RESPONSE(KR_I2C_RESPONSE, "i2c_response oid=%c i2c_bus_status=%c response=%*s");
 KS_RESPONSE(KR_LDC_HOME_STATE, "ldc1612_home_state oid=%c homing=%c trigger_clock=%u");
 
 /* what the family keeps of its oids */
@@ -201,6 +208,25 @@ static void ks_i2c_read(KSim *k, const int64_t *a, const uint8_t *data, int dlen
     if (o && ks_i2c_do(k, o, data, dlen, in, n)) {
         ks_send(k, KR_I2C_READ, (const int64_t[]){ o->oid, n }, in, n);
     }
+}
+
+/* Klipper v0.14's one transfer: written, then read_len read; the bus's status in the answer, no shutdown */
+static void ks_i2c_transfer(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_I2C);
+    uint8_t in[KS_BLOCK_MAX];
+    int n = a[2] > (int64_t)sizeof(in) - 9 ? (int)sizeof(in) - 9 : (int)a[2];
+    bool ack;
+
+    if (!o) {
+        return;
+    }
+    ack = k->hw.i2c && ks_i2c(o)->sda >= 0 &&
+          k->hw.i2c(k->hw.opaque, ks_i2c(o)->sda, ks_i2c(o)->scl, ks_i2c(o)->address, data, dlen, n ? in : NULL, n);
+    if (!ack) {
+        n = 0;
+    }
+    ks_send(k, KR_I2C_RESPONSE, (const int64_t[]){ o->oid, ack ? 0 : 3, n }, in, n);
 }
 
 /* ---- the LDC1612 ---- */
@@ -367,7 +393,7 @@ static void ks_query_ldc1612_home_state(KSim *k, const int64_t *a, const uint8_t
 /* ---- what this family registers ---- */
 
 static KsRsp *const ks_ldc1612_rsps[] = {
-    KR_I2C_READ, KR_LDC_HOME_STATE,
+    KR_I2C_READ, KR_I2C_RESPONSE, KR_LDC_HOME_STATE,
     NULL
 };
 
@@ -377,6 +403,7 @@ static const KsCmd ks_ldc1612_cmds[] = {
     { "i2c_set_sw_bus oid=%c scl_pin=%u sda_pin=%u pulse_ticks=%u address=%u", ks_i2c_set_sw_bus },
     { "i2c_write oid=%c data=%*s", ks_i2c_write },
     { "i2c_read oid=%c reg=%*s read_len=%u", ks_i2c_read },
+    { "i2c_transfer oid=%c write=%*s read_len=%u", ks_i2c_transfer },
     { "config_ldc1612 oid=%c i2c_oid=%c", ks_config_ldc1612 },
     { "config_ldc1612_with_intb oid=%c i2c_oid=%c intb_pin=%c", ks_config_ldc1612 },
     { "query_ldc1612 oid=%c rest_ticks=%u", ks_query_ldc1612 },

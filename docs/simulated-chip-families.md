@@ -217,3 +217,27 @@ the repository. Firmware files and their dictionaries may not.
 Use a stub only when "nothing happens" or "always this answer" is true of the real firmware
 as far as Klipper can tell. Anything with timing, state or an effect on the printer needs a
 handler in a family file.
+
+## When Klipper changes a command
+
+Klipper sometimes changes a command's arguments or a response's fields from one version to the
+next. A family then registers both forms. The engine binds each command of the firmware's own
+dictionary to the entry with the same name and arguments, so a chip running an older build gets
+the older model and a newer build the newer one, as the real firmware of each version behaves.
+Two handlers can share the work; a response with two forms is two `KS_RESPONSE`s with the same
+name, and each is bound only to its own form.
+
+Klipper v0.14.0 changed these, and the simulated chips have both forms:
+
+| v0.13 and older | v0.14 | Where |
+|---|---|---|
+| `query_analog_in ... rest_ticks min_value ...`, answered by `analog_in_state ... value=%hu` for each reading | `query_analog_in ... rest_ticks bytes_per_report min_value ...`, the readings two bytes each in `analog_in_state ... values=%*s`, sent when the next one would not fit in `bytes_per_report` | `klipper_sim.c.inc` |
+| `i2c_write`, `i2c_read` (`i2c_read_response`); no acknowledge stops the chip | `i2c_transfer oid write read_len`, answered by `i2c_response oid i2c_bus_status response`; no acknowledge is status 3 and the chip goes on | `klipper_sim_ldc1612.c.inc` |
+
+Not modelled yet from v0.14: `trigger_analog` (`config_trigger_analog`, `trigger_analog_*`, the
+`*_attach_trigger_analog` commands, and the new `sos_filter` forms). It replaced
+`ldc1612_setup_home` for an eddy probe's homing and is what mainline's load cell probes use. A
+simulated chip whose printer.cfg uses one stops with an error that names the command. The
+comparison was made against the dictionary of an Octopus v1.1 build of v0.14.0 and Klipper's own
+sources of v0.13.0 and v0.14.0: everything else that differs is a command no family has ever
+modelled (displays, thermocouples, SDIO, further sensors), not a changed form.

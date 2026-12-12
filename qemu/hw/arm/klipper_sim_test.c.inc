@@ -641,6 +641,26 @@ static void test_inputs(void)
     t_run(16100);
     CHECK(T.k->shutdown && t_last(KR_SHUTDOWN)->v[1] == 3);
 
+    /* Klipper v0.14's form: bytes_per_report 4, so two readings (two bytes each, little-endian) to a report */
+    t_new(false);
+    t_configure(5);
+    CMD(110, "config_analog_in", L(0), L(3));
+    CMD(120, "finalize_config", L(1));
+    T.adc = 1000;
+    CMD(200, "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u bytes_per_report=%c min_value=%hu max_value=%hu range_check_count=%c",
+        L(0), L(1000), L(10), L(8), L(5000), L(4), L(4000), L(12000), L(2));
+    t_run(1100);
+    CHECK(t_count(KR_ANALOG_IN_VALUES) == 0 && t_count(KR_ANALOG_IN_STATE) == 0);
+    T.adc = 1001;
+    t_run(6100);
+    m = t_last(KR_ANALOG_IN_VALUES);
+    CHECK(m && t_count(KR_ANALOG_IN_VALUES) == 1 && m->v[1] == 11000 && m->dlen == 4 &&
+          m->data[0] == (8000 & 0xff) && m->data[1] == 8000 >> 8 && m->data[2] == (8008 & 0xff) && m->data[3] == 8008 >> 8);
+    /* more than the firmware's 48 bytes: the chip stops */
+    CMD(7000, "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u bytes_per_report=%c min_value=%hu max_value=%hu range_check_count=%c",
+        L(0), L(8000), L(10), L(8), L(5000), L(50), L(4000), L(12000), L(2));
+    CHECK(T.k->shutdown);
+
     t_new(false);
     t_configure(5);
     CMD(111, "config_buttons", L(1), L(1));
@@ -1261,6 +1281,15 @@ static void test_ldc1612(void)
     t_cmd_data(130, "i2c_read", id, 1, 1, 3, L(1), L(1), L(2));
     m = t_last(KR_I2C_READ);
     CHECK(m && m->v[0] == 1 && m->dlen == 2 && m->data[0] == 0x54 && m->data[1] == 0x49);
+    /* Klipper v0.14's form of the same read: the bus's status with it; a device not there is status 3 and the chip goes on */
+    t_cmd_data(131, "i2c_transfer", id, 1, 1, 3, L(1), L(1), L(2));
+    m = t_last(KR_I2C_RESPONSE);
+    CHECK(m && m->v[0] == 1 && m->v[1] == 0 && m->dlen == 2 && m->data[0] == 0x54 && m->data[1] == 0x49);
+    CMD(132, "i2c_set_sw_bus", L(1), L(21), L(20), L(5), L(0x2b));
+    t_cmd_data(133, "i2c_transfer", id, 1, 1, 3, L(1), L(1), L(2));
+    m = t_last(KR_I2C_RESPONSE);
+    CHECK(m && m->v[1] == 3 && m->dlen == 0 && !T.k->shutdown && t_count(KR_I2C_RESPONSE) == 2);
+    CMD(134, "i2c_set_sw_bus", L(1), L(21), L(20), L(5), L(0x2a));
     for (i = 0; i < sizeof(setup) / sizeof(setup[0]); i++) {
         t_cmd_data(140 + i, "i2c_write", setup[i], 3, 1, 2, L(1), L(3));
     }

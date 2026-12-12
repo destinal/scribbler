@@ -193,10 +193,11 @@ KS_RESPONSE(KR_STEPPER_POSITION, "stepper_position oid=%c pos=%i");
 KS_RESPONSE(KR_ENDSTOP_STATE, "endstop_state oid=%c homing=%c next_clock=%u pin_value=%c");
 KS_RESPONSE(KR_TRSYNC_STATE, "trsync_state oid=%c can_trigger=%c trigger_reason=%c clock=%u");
 KS_RESPONSE(KR_ANALOG_IN_STATE, "analog_in_state oid=%c next_clock=%u value=%hu");
+KS_RESPONSE(KR_ANALOG_IN_VALUES, "analog_in_state oid=%c next_clock=%u values=%*s");    /* (Klipper v0.14 on) */
 
 static KsRsp *const ks_klipper_rsps[] = {
     KR_IDENTIFY, KR_UPTIME, KR_CLOCK, KR_CONFIG, KR_PONG, KR_STARTING, KR_SHUTDOWN, KR_IS_SHUTDOWN, KR_STATS,
-    KR_STEPPER_POSITION, KR_ENDSTOP_STATE, KR_TRSYNC_STATE, KR_ANALOG_IN_STATE,
+    KR_STEPPER_POSITION, KR_ENDSTOP_STATE, KR_TRSYNC_STATE, KR_ANALOG_IN_STATE, KR_ANALOG_IN_VALUES,
     NULL
 };
 
@@ -277,6 +278,8 @@ struct KsObj {
             uint8_t sample_count, state, range_count, invalid;
             uint16_t min, max;
             uint64_t next_begin;
+            bool batched;                       /* Klipper v0.14's form: readings sent bytes_per_report at a time */
+            uint8_t bytes_per_report, data_count, data[48];
         } adc;
         struct {
             int rx_pin, tx_pin;
@@ -1548,7 +1551,21 @@ static void ks_adc_event(KSim *k, KsTimer *tm)
         o->u.adc.invalid = 0;
     }
     o->u.adc.next_begin += o->u.adc.rest_ticks;
-    KS_SEND(k, KR_ANALOG_IN_STATE, o->oid, (uint32_t)o->u.adc.next_begin, o->u.adc.value);
+    if (o->u.adc.batched) {
+        /* v0.14: each reading two bytes, little-endian, sent when the next would not fit in bytes_per_report */
+        uint8_t *d = &o->u.adc.data[o->u.adc.data_count];
+
+        d[0] = o->u.adc.value;
+        d[1] = o->u.adc.value >> 8;
+        o->u.adc.data_count += 2;
+        if (o->u.adc.data_count + 2 > o->u.adc.bytes_per_report) {
+            ks_send(k, KR_ANALOG_IN_VALUES, (const int64_t[]){ o->oid, (uint32_t)o->u.adc.next_begin, o->u.adc.data_count },
+                    o->u.adc.data, o->u.adc.data_count);
+            o->u.adc.data_count = 0;
+        }
+    } else {
+        KS_SEND(k, KR_ANALOG_IN_STATE, o->oid, (uint32_t)o->u.adc.next_begin, o->u.adc.value);
+    }
     o->u.adc.value = 0;
     o->u.adc.state = 0;
     ks_timer_set(k, tm, o->u.adc.next_begin);
@@ -1581,6 +1598,8 @@ static void ks_query_analog_in(KSim *k, const int64_t *a, const uint8_t *data, i
     o->u.adc.range_count = a[7] ? a[7] : 1;
     o->u.adc.state = o->u.adc.invalid = 0;
     o->u.adc.value = 0;
+    o->u.adc.batched = false;
+    o->u.adc.data_count = 0;
     if (!o->u.adc.sample_count) {
         return;
     }
@@ -1589,6 +1608,22 @@ static void ks_query_analog_in(KSim *k, const int64_t *a, const uint8_t *data, i
     }
     o->u.adc.next_begin = clock < k->now ? k->now : clock;
     ks_timer_set(k, &o->tm, o->u.adc.next_begin);
+}
+
+/* Klipper v0.14's form: bytes_per_report, the readings then sent in batches (values=%*s) */
+static void ks_query_analog_in_batched(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_ANALOG_IN);
+
+    if (o && a[3] && a[5] > (int64_t)sizeof(o->u.adc.data)) {
+        ks_shutdown(k, "Invalid analog_in bytes_per_report");
+        return;
+    }
+    ks_query_analog_in(k, (const int64_t[]){ a[0], a[1], a[2], a[3], a[4], a[6], a[7], a[8] }, data, dlen);
+    if (o) {
+        o->u.adc.batched = true;
+        o->u.adc.bytes_per_report = a[5];
+    }
 }
 
 /* ---- the commands of Klipper itself that the engine has a model of ---- */
@@ -1625,6 +1660,7 @@ static const KsCmd ks_klipper_cmds[] = {
     { "endstop_query_state oid=%c", ks_endstop_query_state },
     { "config_analog_in oid=%c pin=%u", ks_config_analog_in },
     { "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u min_value=%hu max_value=%hu range_check_count=%c", ks_query_analog_in },
+    { "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u bytes_per_report=%c min_value=%hu max_value=%hu range_check_count=%c", ks_query_analog_in_batched },
     { NULL }
 };
 
