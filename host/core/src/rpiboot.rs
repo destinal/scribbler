@@ -666,6 +666,23 @@ pub const REBOOTED: &str = "rebooted";
 /// stay on a serial terminal across a reboot (a new start of the printer begins it anew).
 pub const CONSOLE_GOES_ON: &str = "console-goes-on";
 
+/// After a reboot within the run (`REBOOTED`, which the emulator wrote): what the board keeps across its reset goes
+/// into the plan `boot_files` has just written for the next start - PM_RSTS ("rsts 0x..."), where the watchdog
+/// leaves its mark (HADWRH) when it reset the board, whether it ran out or the system rebooted through it. A start
+/// of the printer from off has a fresh plan without it, as a power-on clears the register.
+pub fn carry_reset(dir: &Path, rebooted: &str) -> Result<()> {
+    let kept: String = rebooted.lines().filter(|l| l.starts_with("rsts ")).map(|l| format!("{}\n", l.trim())).collect();
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let mut plan = std::fs::read_to_string(dir.join(PLAN))?;
+    if !plan.ends_with('\n') {
+        plan.push('\n');
+    }
+    std::fs::write(dir.join(PLAN), plan + &kept)?;
+    Ok(())
+}
+
 /// The kernel's command line `boot_files` left in the printer's directory.
 pub fn append(dir: &Path) -> String {
     std::fs::read_to_string(dir.join(APPEND)).map(|s| s.trim().to_string()).unwrap_or_default()
@@ -775,6 +792,18 @@ mod tests {
             "{plan}"
         );
         assert!(plan.contains("# overlay gone: not on the card"), "{plan}");
+    }
+
+    #[test]
+    fn a_reboot_keeps_the_reset_status_in_the_next_plan() {
+        let dir = std::env::temp_dir().join(format!("scribbler-rpiboot-rsts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("boot")).unwrap();
+        std::fs::write(dir.join(PLAN), "base board.dtb\ngpu_mem 16\n").unwrap();
+        carry_reset(&dir, "reboot\n").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(PLAN)).unwrap(), "base board.dtb\ngpu_mem 16\n", "nothing said: as it was");
+        carry_reset(&dir, "reboot\nrsts 0x1040\n").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(PLAN)).unwrap(), "base board.dtb\ngpu_mem 16\nrsts 0x1040\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

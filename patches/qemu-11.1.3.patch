@@ -5278,10 +5278,10 @@ index 9a62ac8..3e4aab6 100644
   * qemu_soonest_timeout:
   * @timeout1: first timeout in nanoseconds (or -1 for infinite)
 diff --git a/include/system/cpu-timers.h b/include/system/cpu-timers.h
-index a1abed0..a9b9650 100644
+index a1abed0..f3afbf5 100644
 --- a/include/system/cpu-timers.h
 +++ b/include/system/cpu-timers.h
-@@ -35,6 +35,50 @@ int64_t cpu_get_ticks(void);
+@@ -35,6 +35,55 @@ int64_t cpu_get_ticks(void);
   * the time between vm_start and vm_stop
   */
  int64_t cpu_get_clock(void);
@@ -5329,6 +5329,11 @@ index a1abed0..a9b9650 100644
 +/* the factor in force is the largest of what is asked for */
 +void cpu_clock_ask_slow(int chip, int pct);  /* a chip's own request (Klipper's deadlines on its line); 0: none */
 +ScribblerClock *cpu_clock_shared(void);   /* to read, and for the chips to mark ScribblerClock.klipper */
++/*
++ * scribbler: a watchdog of the board's own is armed (the Raspberry Pi's, bcm2835_powermgt.c): its deadline is in the
++ * board's time, so the board's watch slows a board starved of the host as it does once Klipper runs (board_bound_pct)
++ */
++extern int cpu_clock_board_watchdog;
  
  void qemu_timer_notify_cb(void *opaque, QEMUClockType type);
  
@@ -5411,7 +5416,7 @@ index 53b9c83..3365525 100644
 +    return &none;
 +}
 diff --git a/system/cpu-timers.c b/system/cpu-timers.c
-index 9919b46..9c535c4 100644
+index 9919b46..9e9a723 100644
 --- a/system/cpu-timers.c
 +++ b/system/cpu-timers.c
 @@ -23,6 +23,9 @@
@@ -5442,7 +5447,7 @@ index 9919b46..9c535c4 100644
  
  /* clock and ticks */
  
-@@ -71,13 +79,137 @@ int64_t cpu_get_ticks(void)
+@@ -71,13 +79,138 @@ int64_t cpu_get_ticks(void)
      return ticks;
  }
  
@@ -5457,6 +5462,7 @@ index 9919b46..9c535c4 100644
 + *                            changes it for all
 + */
 +int cpu_clock_slow_pct = 100;
++int cpu_clock_board_watchdog;
 +static int32_t slow_base = 100;
 +static ScribblerClock slow_local = { .wanted = 100 };
 +static ScribblerClock *slow_share = &slow_local;
@@ -5581,7 +5587,7 @@ index 9919b46..9c535c4 100644
      }
  
      return time;
-@@ -110,7 +242,7 @@ void cpu_enable_ticks(void)
+@@ -110,7 +243,7 @@ void cpu_enable_ticks(void)
                         &timers_state.vm_clock_lock);
      if (!timers_state.cpu_ticks_enabled) {
          timers_state.cpu_ticks_offset -= cpu_get_host_ticks();
@@ -5590,7 +5596,7 @@ index 9919b46..9c535c4 100644
          timers_state.cpu_ticks_enabled = 1;
      }
      seqlock_write_unlock(&timers_state.vm_clock_seqlock,
-@@ -266,9 +398,292 @@ void qemu_timer_notify_cb(void *opaque, QEMUClockType type)
+@@ -266,9 +399,304 @@ void qemu_timer_notify_cb(void *opaque, QEMUClockType type)
  
  TimersState timers_state;
  
@@ -5710,6 +5716,13 @@ index 9919b46..9c535c4 100644
 + * what they get done on a host with room - Klipper with other programs busy on the board, its clock
 + * queries unanswered for 5 s ("Lost communication with MCU").  Only what the host withholds: a board that
 + * computes and gets all it wants is not slowed.  SCRIBBLER_BOARD_BOUND=0: not, as until 2026-12-06.
++ *   That once Klipper runs - or while a watchdog of the board's own is armed (cpu_clock_board_watchdog: the
++ * Raspberry Pi's, which systemd arms with RuntimeWatchdogSec), whose deadline is the board's time: a system that
++ * pets it every 30 s of its time and is starved of the host was reset where the board never is.  Seen on
++ * MainsailOS's first start (2026-12-12, a Zero 2 W and a Pi 3B, host load 15): systemd's daemon-reload under
++ * mainsailos-postrename took over 60 s of the printer's time with its processor flat out and the emulator given
++ * 25-64 % of what it wanted; systemd did not ping for 60 s, the kernel's own pings stopped, and the watchdog reset
++ * the board in the middle of writing to its card, at every first start.
 + *   The watch also beats: each tick it writes the host's time into the clock file (board_beat_rt), and
 + * the chips' emulators watch that beat as they watch each other's (printer_boards.c stall_pct()).  A
 + * board's emulator that the host does not run at all - stopped, or the watch's own thread not run -
@@ -5832,8 +5845,13 @@ index 9919b46..9c535c4 100644
 +                 */
 +                pct = MIN(max_pct, MAX(pct, (between && pressed ? MAX(pct, 100) : 100) * 1000 / MAX(share, 50)));
 +            }
-+            /* computing without a break and short of the host's CPU, moving or not: by what it lacks (not compounding with the above) */
-+            qatomic_set(&slow_share->board_bound_pct, bound_on && got_pm >= 0 && qatomic_read(&slow_share->klipper) ?
++            /*
++             * computing without a break and short of the host's CPU, moving or not: by what it lacks (not compounding with
++             * the above) - once Klipper runs, or while the board's own watchdog is armed (cpu_clock_board_watchdog)
++             */
++            qatomic_set(&slow_share->board_bound_pct,
++                        bound_on && got_pm >= 0 &&
++                        (qatomic_read(&slow_share->klipper) || qatomic_read(&cpu_clock_board_watchdog)) ?
 +                        board_bound_pct(&bound, most, got_pm, sum, WATCH_HIGH, WATCH_LOW, max_pct) : 0);
 +            qatomic_set(&slow_share->board_pct, pct);
 +            samples = 0;
@@ -10120,19 +10138,20 @@ index 208c2f4..68d582d 100644
  void *qht_do_lookup(const struct qht_bucket *head, qht_lookup_func_t func,
                      const void *userp, uint32_t hash)
 diff --git a/hw/misc/bcm2835_powermgt.c b/hw/misc/bcm2835_powermgt.c
-index 3ec7aba..3d90eaa 100644
+index 3ec7aba..29a64cd 100644
 --- a/hw/misc/bcm2835_powermgt.c
 +++ b/hw/misc/bcm2835_powermgt.c
-@@ -14,6 +14,8 @@
+@@ -14,6 +14,9 @@
  #include "hw/misc/bcm2835_powermgt.h"
  #include "migration/vmstate.h"
  #include "system/runstate.h"
 +#include "qemu/timer.h"
 +#include "scribbler_bcm2835_wdog.h"
++#include "system/cpu-timers.h"
  
  #define PASSWORD 0x5a000000
  #define PASSWORD_MASK 0xff000000
-@@ -24,6 +26,61 @@
+@@ -24,6 +27,63 @@
  #define V_RSTS_POWEROFF 0x555 /* Linux uses partition 63 to indicate halt. */
  #define R_WDOG 0x24
  
@@ -10169,6 +10188,8 @@ index 3ec7aba..3d90eaa 100644
 +    } else {
 +        timer_mod(s->wdog_timer, d);
 +    }
++    /* its deadline is the board's time: the board's watch keeps a starved board's time as the board has it */
++    qatomic_set(&cpu_clock_board_watchdog, d >= 0);
 +}
 +
 +static void powermgt_wdog_end(void *opaque)
@@ -10194,7 +10215,7 @@ index 3ec7aba..3d90eaa 100644
  static uint64_t bcm2835_powermgt_read(void *opaque, hwaddr offset,
                                        unsigned size)
  {
-@@ -37,9 +94,12 @@ static uint64_t bcm2835_powermgt_read(void *opaque, hwaddr offset,
+@@ -37,9 +97,12 @@ static uint64_t bcm2835_powermgt_read(void *opaque, hwaddr offset,
      case R_RSTS:
          res = s->rsts;
          break;
@@ -10209,7 +10230,7 @@ index 3ec7aba..3d90eaa 100644
  
      default:
          qemu_log_mask(LOG_UNIMP,
-@@ -69,25 +129,24 @@ static void bcm2835_powermgt_write(void *opaque, hwaddr offset,
+@@ -69,25 +132,24 @@ static void bcm2835_powermgt_write(void *opaque, hwaddr offset,
  
      switch (offset) {
      case R_RSTC:
@@ -10245,7 +10266,7 @@ index 3ec7aba..3d90eaa 100644
  
      default:
          qemu_log_mask(LOG_UNIMP,
-@@ -107,12 +166,15 @@ static const MemoryRegionOps bcm2835_powermgt_ops = {
+@@ -107,12 +169,15 @@ static const MemoryRegionOps bcm2835_powermgt_ops = {
  
  static const VMStateDescription vmstate_bcm2835_powermgt = {
      .name = TYPE_BCM2835_POWERMGT,
@@ -10262,7 +10283,7 @@ index 3ec7aba..3d90eaa 100644
          VMSTATE_END_OF_LIST()
      }
  };
-@@ -124,6 +186,7 @@ static void bcm2835_powermgt_init(Object *obj)
+@@ -124,6 +189,7 @@ static void bcm2835_powermgt_init(Object *obj)
      memory_region_init_io(&s->iomem, obj, &bcm2835_powermgt_ops, s,
                            TYPE_BCM2835_POWERMGT, 0x200);
      sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
@@ -10270,7 +10291,7 @@ index 3ec7aba..3d90eaa 100644
  }
  
  static void bcm2835_powermgt_reset(DeviceState *dev)
-@@ -131,9 +194,12 @@ static void bcm2835_powermgt_reset(DeviceState *dev)
+@@ -131,9 +197,13 @@ static void bcm2835_powermgt_reset(DeviceState *dev)
      BCM2835PowerMgtState *s = BCM2835_POWERMGT(dev);
  
      /* https://elinux.org/BCM2835_registers#PM */
@@ -10283,6 +10304,7 @@ index 3ec7aba..3d90eaa 100644
 +    wdog_reset(&w);
 +    powermgt_wdog_store(s, &w);
 +    timer_del(s->wdog_timer);
++    qatomic_set(&cpu_clock_board_watchdog, 0);
  }
  
  static void bcm2835_powermgt_class_init(ObjectClass *klass, const void *data)

@@ -17,6 +17,8 @@
  *         revision 0xa02082         the board's revision code
  *         model TEXT                /model
  *         gpu_mem N                 MiB the VideoCore keeps (gpu_mem=): the ARM gets the rest
+ *         rsts 0x...                PM_RSTS as the last reset left it, after a reboot within the run (pi3b_ended):
+ *                                   the watchdog's mark (HADWRH) survives a reset on the board, and so here
  *     FILEs are relative to the plan's folder.  Without a plan the base tree is -dtb's, as is.
  *   - The ARM's generic timer at 19.2 MHz (the crystal the firmware programs CNTFRQ with; QEMU's
  *     default for an A53 is 62.5 MHz).
@@ -72,6 +74,7 @@
 #include <libfdt.h>
 
 #include "../misc/scribbler_bcm43430.h"
+#include "../misc/scribbler_bcm2835_wdog.h"
 #include "raspi_firmware.c.inc"
 
 #define PI3B_BOARD_REV      0xa02082    /* Pi 3 Model B rev 1.2, 1 GB, Sony UK */
@@ -114,6 +117,8 @@ struct Pi3bState {
     uint32_t revision;
     char *model;
     uint32_t gpu_mem;
+    uint32_t rsts;                  /* PM_RSTS after the reboot this start follows (has_rsts) */
+    bool has_rsts;
     /* an accelerometer on SPI0 (CE0), where the printer's description has one there */
     char *accel_desc, *world;
     /* the Wi-Fi chip (wifi=): its name, and the line its "host wake" would be on (not wired on these boards) */
@@ -251,6 +256,9 @@ static void pi3b_read_plan(Pi3bState *s)
             s->model = g_strdup(arg);
         } else if (!strcmp(l, "gpu_mem")) {
             s->gpu_mem = g_ascii_strtoull(arg, NULL, 0);
+        } else if (!strcmp(l, "rsts")) {
+            s->rsts = g_ascii_strtoull(arg, NULL, 0);
+            s->has_rsts = true;
         } else if (!strcmp(l, "mac")) {
             unsigned m[6];
 
@@ -442,6 +450,10 @@ static void pi3b_reset(MachineState *machine, ResetType type)
 
     qemu_devices_reset(type);
     sdbus_reparent_card(&ps->sdhci.sdbus, &ps->sdhost.sdbus);
+    if (s->has_rsts) {
+        /* a start after a reboot within the run: PM_RSTS as that reset left it (pi3b_ended) */
+        ps->powermgt.rsts = s->rsts;
+    }
 }
 
 /*
@@ -459,7 +471,19 @@ static void pi3b_ended(Notifier *n, void *data)
     ShutdownCause cause = *(ShutdownCause *)data;
 
     if (cause == SHUTDOWN_CAUSE_GUEST_RESET || cause == SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET) {
-        g_file_set_contents(PI3B_REBOOTED, "reboot\n", -1, NULL);
+        /*
+         * and what PM_RSTS says after the reset, for the next start's plan ("rsts"): a reset of the board keeps
+         * the register, with HADWRH where the watchdog did it (a reboot of the system's own, or the watchdog
+         * running out: Linux reboots through the watchdog too)
+         */
+        Pi3bState *s = container_of(n, Pi3bState, ended);
+        BCMSocPeripheralBaseState *ps = BCM_SOC_PERIPHERALS_BASE(&s->soc.peripherals);
+        ScribblerWdog w = { .rstc = ps->powermgt.rstc, .rsts = ps->powermgt.rsts, .fired = ps->powermgt.wdog_fired };
+        g_autofree char *said = NULL;
+
+        wdog_reset(&w);
+        said = g_strdup_printf("reboot\nrsts %#x\n", w.rsts);
+        g_file_set_contents(PI3B_REBOOTED, said, -1, NULL);
     }
 }
 

@@ -537,12 +537,23 @@ pub fn run(m: &Machine) -> Result<()> {
             }
             Err(e) => Err(e),
         };
+        // (what the emulator said of the reboot: PM_RSTS after it, `rpiboot::carry_reset`)
+        let rebooted = match r {
+            Ok(true) => {
+                let said = std::fs::read_to_string(run.join(crate::rpiboot::REBOOTED)).unwrap_or_default();
+                std::fs::remove_file(run.join(crate::rpiboot::REBOOTED)).is_ok().then_some(said)
+            }
+            _ => None,
+        };
         match r {
             // a Raspberry Pi that rebooted itself: started again, its firmware's part done again from the card (as often as it
-            // reboots: `rpiboot::REBOOTED`)
-            Ok(true) if std::fs::remove_file(run.join(crate::rpiboot::REBOOTED)).is_ok() => {
+            // reboots: `rpiboot::REBOOTED`), with what the board keeps across a reset
+            Ok(true) if rebooted.is_some() => {
+                let said = rebooted.unwrap_or_default();
                 let _ = std::fs::write(run.join(crate::rpiboot::CONSOLE_GOES_ON), b"");
-                if let Err(e) = Machine::open(&m.id).and_then(|now| now.pi_boot_files()) {
+                if let Err(e) =
+                    Machine::open(&m.id).and_then(|now| now.pi_boot_files().and_then(|()| crate::rpiboot::carry_reset(&now.dir, &said)))
+                {
                     break Err(e.context("the Raspberry Pi rebooted, and its card's boot files could not be read again"));
                 }
             }
