@@ -335,6 +335,26 @@ pub fn header_uart(dir: &Path) -> Option<u32> {
     Some(header_uart_of(&plan))
 }
 
+/// The USB host driver the Pi's system uses, by the plan of its last start: "dwc2" (the mainline driver, where
+/// config.txt has the dwc2 overlay - MainsailOS; DietPi through usb_driver=dwc2 for now) or "dwc_otg" (Raspberry Pi's,
+/// the kernel's choice without it). None: no plan yet.
+pub fn usb_driver(dir: &Path) -> Option<&'static str> {
+    let plan = std::fs::read_to_string(dir.join(PLAN)).ok()?;
+    Some(usb_driver_of(&plan))
+}
+
+fn usb_driver_of(plan: &str) -> &'static str {
+    let dwc2 = plan.lines().filter_map(|l| l.strip_prefix("overlay ")).any(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f).trim_end_matches(".dtbo");
+        name.split_once('-').map(|(_, n)| n).unwrap_or(name) == "dwc2"
+    });
+    if dwc2 {
+        "dwc2"
+    } else {
+        "dwc_otg"
+    }
+}
+
 fn header_uart_of(plan: &str) -> u32 {
     let moved = plan.lines().filter_map(|l| l.strip_prefix("overlay ")).any(|f| {
         let name = f.rsplit('/').next().unwrap_or(f).trim_end_matches(".dtbo");
@@ -475,24 +495,38 @@ pub struct FirstStart<'a> {
     pub wifi: Option<&'a str>,
     /// a login on the serial console (the 40-pin header's UART); off when a controller board is wired to that UART
     pub serial_console: bool,
+    /// DietPi only: its unattended first start (AUTO_SETUP_AUTOMATED=1), with these of DietPi's software titles
+    /// installed by it (AUTO_SETUP_INSTALL_SOFTWARE_ID: "git", "python3"); None: DietPi's own setting (it waits for
+    /// a login to finish its first-start setup)
+    pub unattended: Option<&'a [String]>,
+    /// usb_driver=dwc2: `dtoverlay=dwc2,dr_mode=host` in config.txt - the USB port on the mainline dwc2 driver, as
+    /// MainsailOS sets it. TEMPORARY: DietPi leaves the Zero 2 W on Raspberry Pi's dwc_otg driver, which the emulator
+    /// does not run well yet (with a board talking over USB, the SD card's interrupts stop and its writes fail); taken
+    /// out once it does (the job "dwcfiq").
+    pub usb_dwc2: bool,
 }
 
+/// The line usb_driver=dwc2 adds to config.txt (TEMPORARY, `FirstStart::usb_dwc2`).
+pub const DWC2_OVERLAY: &str = "dtoverlay=dwc2,dr_mode=host";
+
 /// `KEY=value` set in a settings file of DietPi's (dietpi.txt, dietpi-wifi.txt): the first line that sets the key,
-/// not a comment. The key must be there (DietPi's programs read the file's lines and do not add them).
+/// not a comment; where there is none, the first commented-out one (`#KEY=example`), taken in as a person would
+/// by removing its "#". The key must be there in one form (DietPi's programs read the file's lines).
 pub fn set_setting(text: &str, key: &str, value: &str) -> Result<String> {
-    let mut found = false;
+    let sets = |bare: &str| bare.strip_prefix(key).is_some_and(|r| r.starts_with('='));
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let at = lines
+        .iter()
+        .position(|l| sets(l.trim_start()))
+        .or_else(|| lines.iter().position(|l| l.trim_start().strip_prefix('#').is_some_and(sets)))
+        .ok_or_else(|| anyhow!("the card's DietPi settings have no {key}"))?;
     let mut out = String::with_capacity(text.len() + value.len());
-    for line in text.split_inclusive('\n') {
-        let bare = line.trim_start();
-        if !found && bare.strip_prefix(key).is_some_and(|r| r.starts_with('=')) {
-            found = true;
+    for (i, line) in lines.iter().enumerate() {
+        if i == at {
             out += &format!("{key}={value}{}", if line.ends_with('\n') { "\n" } else { "" });
         } else {
             out += line;
         }
-    }
-    if !found {
-        bail!("the card's DietPi settings have no {key}");
     }
     Ok(out)
 }
@@ -552,6 +586,18 @@ pub fn first_start_files(card: &Path, setup: &FirstStart) -> Result<Vec<String>>
                 rewrite(card, DIETPI_WIFI_TXT, wifi.as_bytes())?;
                 said.push(format!("Wi-Fi: set up to join \"{ssid}\" at the first start, as DietPi's guide says (dietpi-wifi.txt, and Wi-Fi on in dietpi.txt)"));
             }
+            if let Some(software) = setup.unattended {
+                // DietPi's unattended first start, as its dietpi.txt describes it; the passwords are left as they are
+                text = set_setting(&text, "AUTO_SETUP_AUTOMATED", "1")?;
+                text = set_setting(&text, "SURVEY_OPTED_IN", "0")?;
+                if !software.is_empty() {
+                    text = set_setting(&text, "AUTO_SETUP_INSTALL_SOFTWARE_ID", &software.join(" "))?;
+                }
+                said.push(format!(
+                    "first start: DietPi's unattended setup (AUTO_SETUP_AUTOMATED=1 in dietpi.txt){}; DietPi-Survey: no",
+                    if software.is_empty() { String::new() } else { format!(", installing {}", software.join(" ")) }
+                ));
+            }
             text = set_setting(&text, "CONFIG_SERIAL_CONSOLE_ENABLE", if setup.serial_console { "1" } else { "0" })?;
             rewrite(card, DIETPI_TXT, text.as_bytes())?;
             said.push(if setup.serial_console {
@@ -563,6 +609,9 @@ pub fn first_start_files(card: &Path, setup: &FirstStart) -> Result<Vec<String>>
         }
         CardSystem::Imager => {
             drop(boot);
+            if setup.unattended.is_some() {
+                bail!("first_boot=unattended is DietPi's (dietpi.txt): this card has another system");
+            }
             if let Some(ssid) = setup.wifi {
                 imager_wifi(card, ssid)?;
                 said.push(format!(
@@ -591,6 +640,18 @@ pub fn first_start_files(card: &Path, setup: &FirstStart) -> Result<Vec<String>>
             }
         }
     }
+    if setup.usb_dwc2 {
+        let config = String::from_utf8_lossy(&crate::extlinux::Boot::open(card)?.read_file("config.txt")?).into_owned();
+        if !config.lines().any(|l| l.trim().replace(' ', "").starts_with("dtoverlay=dwc2")) {
+            let mut c = config.clone();
+            if !c.ends_with('\n') {
+                c.push('\n');
+            }
+            c += &format!("# USB on the mainline dwc2 driver, as MainsailOS sets it (scribbler, for now)\n[all]\n{DWC2_OVERLAY}\n");
+            rewrite(card, "config.txt", c.as_bytes())?;
+        }
+        said.push(format!("USB: the mainline dwc2 driver, as MainsailOS sets it ({DWC2_OVERLAY} in config.txt), for now"));
+    }
     Ok(said)
 }
 
@@ -600,6 +661,10 @@ pub fn first_start_files(card: &Path, setup: &FirstStart) -> Result<Vec<String>>
 /// every start, so that Raspberry Pi OS's first start, which changes the disk's ID and cmdline.txt before rebooting,
 /// comes back up.
 pub const REBOOTED: &str = "rebooted";
+
+/// Left in the run folder after such a restart: the board's console log goes on in console.log, as the boot messages
+/// stay on a serial terminal across a reboot (a new start of the printer begins it anew).
+pub const CONSOLE_GOES_ON: &str = "console-goes-on";
 
 /// The kernel's command line `boot_files` left in the printer's directory.
 pub fn append(dir: &Path) -> String {
@@ -719,6 +784,12 @@ mod tests {
         assert_eq!(t, "# Enable Ethernet or WiFi adapter\nAUTO_SETUP_NET_WIFI_ENABLED=1\n#AUTO_SETUP_NET_WIFI_ENABLED=0\nX=1");
         assert_eq!(set_setting(&t, "X", "2").unwrap().lines().last(), Some("X=2"));
         assert!(set_setting(text, "AUTO_SETUP_NET", "1").is_err(), "a key is whole");
+        let commented = "# e.g.\n#AUTO_SETUP_INSTALL_SOFTWARE_ID=lxde nextcloud\nAUTO_SETUP_AUTOMATED=0\n";
+        assert_eq!(
+            set_setting(commented, "AUTO_SETUP_INSTALL_SOFTWARE_ID", "git python3").unwrap(),
+            "# e.g.\nAUTO_SETUP_INSTALL_SOFTWARE_ID=git python3\nAUTO_SETUP_AUTOMATED=0\n",
+            "a commented-out key is taken in"
+        );
         let w = set_setting("aWIFI_SSID[0]=''\naWIFI_SSID[1]=''\n", "aWIFI_SSID[0]", &quoted("it's")).unwrap();
         assert_eq!(w, "aWIFI_SSID[0]='it'\\''s'\naWIFI_SSID[1]=''\n");
     }
@@ -743,5 +814,7 @@ mod tests {
         assert_eq!(header_uart_of(plan), 0, "MainsailOS: Bluetooth off, the PL011 on the header");
         assert_eq!(header_uart_of("base board.dtb\noverlay overlays/00-pi3-miniuart-bt.dtbo\n"), 0);
         assert_eq!(header_uart_of("base board.dtb\nparam audio=off\nserial 0x1\n"), 1, "DietPi: Bluetooth on, the mini UART");
+        assert_eq!(usb_driver_of(plan), "dwc_otg");
+        assert_eq!(usb_driver_of("base board.dtb\noverlay overlays/01-dwc2.dtbo\noparam dr_mode=host\n"), "dwc2");
     }
 }

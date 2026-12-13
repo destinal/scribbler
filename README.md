@@ -1815,6 +1815,7 @@ your own firmware, and rebuild them after an update of the emulators:
     scribbler golden make u1-afc                   # from u1-stock: Extended Firmware with AFC, AFC turned on (6 min)
     scribbler golden make u1-afc-cfs               # from u1-afc: a CFS on a USB to RS-485 adapter, AFC's installer (3 min)
     scribbler golden make creator5-pro-ocfs        # a Creator 5 Pro from OCFS's package, its whole first start (1-1.5 h)
+    scribbler golden make pi02w-dietpi             # a Raspberry Pi Zero 2 W with DietPi; KIAUH installs Klipper, Moonraker, Mainsail (1.5 h)
     scribbler golden make creator5-ocfs            # the same for a Creator 5
     scribbler create "My K1C" from=k1c-stock       # then: a printer from it, in seconds
 
@@ -1987,8 +1988,48 @@ printer's web pages are forwarded from its Wi-Fi network: join "scribbler-open" 
 ### Your own printer on a Raspberry Pi (3B, Zero 2 W)
 
 `scribbler create NAME generic-pi02w CARD.img cfg=printer.cfg fw.mcu=klipper.uf2 network=wifi` (or `generic-pi3b`)
-makes a Pi from the SD card image you'd use (MainsailOS 3.0.2 is tested; DietPi starts too, see below). The Pi's
-config.txt and cmdline.txt are followed at every start, as its firmware would.
+makes a Pi from the SD card image you'd use. The Pi's config.txt and cmdline.txt are followed at every start, as its
+firmware would, also when the Pi reboots itself.
+
+- **MainsailOS** (tested: 3.0.2) has Klipper, Moonraker and Mainsail on it already; it's the default on the Pi 3B
+  and the Zero 2 W.
+- **DietPi on the Zero 2 W** (`os=dietpi`) is the lightest system for the Zero's 512 MB (measurements below), and is
+  to become the Zero's default once the emulator's USB fix is in. DietPi doesn't come with Klipper, so the recipe does
+  what a DietPi user does, and keeps the result as a golden printer that new Zero 2 W printers start from, ready:
+
+      tools/build-klipper-generic.sh skr-pico e6c3e65fd583f2759f60dbec20a559e45d08fbd3   # the SKR Pico's firmware
+      scribbler golden make pi02w-dietpi
+      scribbler create "My Zero" from=pi02w-dietpi
+
+  It takes DietPi's image for the Zero (`DietPi_RPi234-ARMv8-Trixie.img` from dietpi.com/downloads/images, unpacked,
+  in the firmware folder) and sets the printer's copy of the card for DietPi's unattended first start
+  (`first_boot=unattended dietpi_software=git,python3`: AUTO_SETUP_AUTOMATED=1 in dietpi.txt, and DietPi's Git and
+  Python 3), Wi-Fi and the serial console, leaving DietPi's passwords as they are. Once DietPi has set itself up,
+  KIAUH (from github.com/dw-0/kiauh) installs Klipper, Moonraker, Mainsail and nginx with its own command line, as the
+  dietpi user. KIAUH's settings pin Klipper to the commit the SKR Pico's firmware is built from. The printer is the
+  recipe's example printer.cfg: a small CoreXY printer on a BTT SKR Pico in the Zero's USB port. Outside access is on
+  only while the recipe sets it up, and off again in the golden printer. The recipe ends by shutting the Pi down from
+  inside, as you would before taking its power away (DietPi keeps /var/log in RAM and saves its folders at shutdown).
+- **USB on DietPi, for now:** the recipe puts the USB port on the mainline dwc2 driver, as MainsailOS sets it
+  (`usb_driver=dwc2`: `dtoverlay=dwc2,dr_mode=host` in config.txt; `status` says which driver a Pi printer runs,
+  `usb_driver`). DietPi's own choice on the Zero, Raspberry Pi's dwc_otg driver, isn't emulated well enough yet: with
+  a board talking over USB, the SD card's writes can fail. This goes away once it is. Until the emulator's dwc2 fix is
+  in, the Wi-Fi on dwc2 is slow (about 35 KB/s instead of 1.4 MB/s), so the recipe's downloads take hours.
+
+  Measured on the same Zero 2 W with a BTT SKR Pico on USB (2026-12-12; emulated, on a busy computer, so the times
+  are long; fast heating for the print). DietPi: a printer from the recipe's first golden printer, with the dwc2 line;
+  nginx wasn't running in it.
+
+  | | DietPi | MainsailOS 3.0.2 |
+  |---|---|---|
+  | Memory Linux has | 462 MB (GPU 16 MB) | 352 MB (GPU 128 MB, MainsailOS's `[pi0]` setting) |
+  | In use at idle, Klipper ready | 132 MB, no swap used | 177 MB, and 36 MB in swap |
+  | In use while printing | 135-142 MB | 180-181 MB, 35 MB in swap |
+  | Klippy, Moonraker, nginx | 33, 58, (not running) MB | 32, 34-36, 13 MB |
+  | From power on to Klipper ready | 88 s | 576 s |
+  | A reboot from inside, back to ready | 92 s | 630 s |
+  | Its first start, to Klipper ready | 1 h 20 min by the recipe (DietPi 35 min, KIAUH: Klipper 31, Moonraker 13, Mainsail 2) | 1125 s (Klipper is on the image) |
+  | A print (homing, 3 layers) | complete; first layer at a true 0.20 mm (height check: ok) | the same |
 
 Before the first start, scribbler sets up the printer's copy of the card the way you would by hand: only the files the
 system offers for it, on the boot partition. The system itself is a normal one and nothing inside it is changed. Your
@@ -2011,14 +2052,12 @@ image file stays as it is, and `status` shows what was set (`card_setup`).
   (`/dev/ttyAMA0`, `/dev/serial0` or `/dev/ttyS0`), the serial console is left off (on DietPi: set to 0, and DietPi
   turns it off itself), because the board needs that port; `status` says so. Printers made earlier keep their card as
   it was: turn it on inside the Pi (raspi-config, Serial Port).
+- **DietPi's own Klipper?** DietPi's software list has no Klipper, Moonraker or Mainsail (OctoPrint only), so KIAUH
+  puts them on, as on a real DietPi. On a DietPi card printer.cfg goes to /home/dietpi/printer_data/config.
 - **Reboots:** when the Pi reboots itself (or its watchdog resets it), scribbler starts it again from the card, reading
   config.txt and cmdline.txt anew as the Pi's firmware does, and a kernel an update installed. Raspberry Pi OS's first
   start (MainsailOS's) changes the disk's ID and cmdline.txt before it reboots; before 0.1.32 the second start then
   didn't find its system.
-- **DietPi:** the Zero 2 W starts DietPi's own image for it (`DietPi_RPi234-ARMv8-Trixie.img`, from
-  dietpi.com): Wi-Fi, the serial console, adb and a reboot from inside work. printer.cfg goes to
-  /home/dietpi/printer_data/config. DietPi's software list has no Klipper, Moonraker or Mainsail: you put them on
-  yourself (KIAUH, or Klipper's and Mainsail's own install steps), as on a real DietPi.
 
 ### The Creality Hi (F018, firmware 1.1.0.79)
 

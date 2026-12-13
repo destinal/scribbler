@@ -56,9 +56,41 @@ fn header_uart_chip(cfg: &Path, chip: &str) -> bool {
         .any(|(_, sec)| sec.get("serial").is_some_and(|v| pi_header_uart(v) || v.trim() == "/dev/ttyS0"))
 }
 
-/// The options of `create` that are a generic printer's: cfg=FILE, fw.NAME=FILE, network=KIND, wifi_network=NAME.
+/// The options of `create` that are a generic printer's: cfg=FILE, fw.NAME=FILE, network=KIND, wifi_network=NAME,
+/// first_boot=unattended and dietpi_software=ID,ID (a DietPi card's unattended first start).
 pub fn is_option(key: &str) -> bool {
-    key == "cfg" || key.starts_with("fw.") || key == "network" || key == "wifi_network"
+    key == "cfg"
+        || key.starts_with("fw.")
+        || key == "network"
+        || key == "wifi_network"
+        || key == "first_boot"
+        || key == "dietpi_software"
+        || key == "usb_driver"
+}
+
+/// usb_driver=dwc2: the Pi's USB port on the mainline dwc2 driver (`rpiboot::FirstStart::usb_dwc2`, TEMPORARY).
+fn usb_dwc2_of(options: &Value) -> Result<bool> {
+    match options["usb_driver"].as_str() {
+        None | Some("") => Ok(false),
+        Some("dwc2") => Ok(true),
+        Some(o) => bail!("usb_driver={o}: \"dwc2\" (the mainline driver, as MainsailOS sets it) is the one there is"),
+    }
+}
+
+/// first_boot=unattended (with dietpi_software=ID,ID: DietPi's software titles it installs): the DietPi titles; None
+/// without it.
+fn unattended_of(options: &Value) -> Result<Option<Vec<String>>> {
+    let software: Vec<String> =
+        options["dietpi_software"].as_str().unwrap_or("").split([',', ' ']).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    if let Some(w) = software.iter().find(|w| !w.chars().all(|c| c.is_ascii_alphanumeric())) {
+        bail!("dietpi_software={w}: DietPi's software IDs are letters and digits (\"git\", \"python3\"; dietpi-software list)");
+    }
+    match options["first_boot"].as_str() {
+        None | Some("") if software.is_empty() => Ok(None),
+        None | Some("") => bail!("dietpi_software= goes with first_boot=unattended"),
+        Some("unattended") => Ok(Some(software)),
+        Some(o) => bail!("first_boot={o}: \"unattended\" (DietPi's unattended first start) is the one there is"),
+    }
 }
 
 /// The network a new printer is made with (network=, else the model's) and, on Wi-Fi, the network it is set
@@ -278,6 +310,9 @@ pub fn new_printer(
     let plan = plan(m, source, options, say)?;
     let board = crate::board::Board::of_model(m).ok_or_else(|| anyhow!("the model's board is unknown"))?;
     let (network, wifi) = network_of(m, &board, options)?;
+    if (unattended_of(options)?.is_some() || usb_dwc2_of(options)?) && board.image_kind() != crate::rpiboot::KIND {
+        bail!("first_boot= and usb_driver=: only for a Raspberry Pi's card");
+    }
     let card = dir.join("disk.img");
     say(&format!("copying {}", plan.image.file_name().unwrap_or_default().to_string_lossy()));
     crate::machine::copy_sparse(&plan.image, &card, say)?;
@@ -311,7 +346,13 @@ pub fn new_printer(
     let mut card_setup = Value::Null;
     if board.image_kind() == crate::rpiboot::KIND {
         let header_board = plan.chips.iter().map(|(chip, _, _)| chip).find(|chip| header_uart_chip(&plan.cfg, chip));
-        let setup = crate::rpiboot::FirstStart { wifi: wifi.as_deref(), serial_console: header_board.is_none() };
+        let unattended = unattended_of(options)?;
+        let setup = crate::rpiboot::FirstStart {
+            wifi: wifi.as_deref(),
+            serial_console: header_board.is_none(),
+            unattended: unattended.as_deref(),
+            usb_dwc2: usb_dwc2_of(options)?,
+        };
         let said = crate::rpiboot::first_start_files(&card, &setup)?;
         said.iter().for_each(|l| say(l));
         card_setup = json!({"done": said, "serial_console": header_board.is_none(),
@@ -399,6 +440,19 @@ pub fn board_can_args(dir: &Path, chips: &[Chip], bus: Option<(&str, &str)>, end
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dietpi_unattended_first_start_options() {
+        assert_eq!(unattended_of(&json!({})).unwrap(), None);
+        assert_eq!(unattended_of(&json!({"first_boot": "unattended"})).unwrap(), Some(vec![]));
+        assert_eq!(
+            unattended_of(&json!({"first_boot": "unattended", "dietpi_software": "git,python3"})).unwrap(),
+            Some(vec!["git".to_string(), "python3".to_string()])
+        );
+        assert!(unattended_of(&json!({"dietpi_software": "git"})).is_err(), "only with first_boot=unattended");
+        assert!(unattended_of(&json!({"first_boot": "unattended", "dietpi_software": "git;rm"})).is_err());
+        assert!(unattended_of(&json!({"first_boot": "later"})).is_err());
+    }
 
     #[test]
     fn cards_are_a_power_of_two() {

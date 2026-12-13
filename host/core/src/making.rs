@@ -183,6 +183,7 @@ const README_MINUTES: &[(&str, f64)] = &[
     ("u1-extended", 3.0),
     ("u1-afc", 6.0),
     ("u1-afc-cfs", 3.0),
+    ("pi02w-dietpi", 90.0),
 ];
 
 /// A recipe's time: its last good run here, else the README's. (seconds, "measured" | "readme")

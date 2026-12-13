@@ -523,6 +523,7 @@ pub fn run(m: &Machine) -> Result<()> {
     // the saved live tweaks (SimpleAF's heat soak off), applied each time Klipper becomes ready
     crate::tweaks::keep_applied(m.id.clone());
     let mut again = 0;
+    let _ = std::fs::remove_file(run.join(crate::rpiboot::CONSOLE_GOES_ON));
     let result = loop {
         // a printer that updated itself starts from the slot its storage names (the U1: machine::follow_slot)
         let r = match Machine::open(&m.id) {
@@ -540,6 +541,7 @@ pub fn run(m: &Machine) -> Result<()> {
             // a Raspberry Pi that rebooted itself: started again, its firmware's part done again from the card (as often as it
             // reboots: `rpiboot::REBOOTED`)
             Ok(true) if std::fs::remove_file(run.join(crate::rpiboot::REBOOTED)).is_ok() => {
+                let _ = std::fs::write(run.join(crate::rpiboot::CONSOLE_GOES_ON), b"");
                 if let Err(e) = Machine::open(&m.id).and_then(|now| now.pi_boot_files()) {
                     break Err(e.context("the Raspberry Pi rebooted, and its card's boot files could not be read again"));
                 }
@@ -1188,7 +1190,8 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     let in_order = console != board.console();
     let console_args = [
         "-chardev".to_string(),
-        ends.get("console").qemu_logged_server("console", "console.log"),
+        ends.get("console").qemu_logged_server("console", "console.log")
+            + if ends.run_dir().join(crate::rpiboot::CONSOLE_GOES_ON).exists() { ",logappend=on" } else { "" },
         "-serial".to_string(),
         "chardev:console".to_string(),
     ];

@@ -1474,6 +1474,15 @@ impl Machine {
         if !self.meta["card_setup"].is_null() {
             s["card_setup"] = self.meta["card_setup"].clone();
         }
+        // a Raspberry Pi: the USB driver its system used at its last start (config.txt's dwc2 overlay or not)
+        if let Some(d) =
+            self.board().ok().filter(|b| b.image_kind() == crate::rpiboot::KIND).and_then(|_| crate::rpiboot::usb_driver(&self.dir))
+        {
+            s["usb_driver"] = json!(match d {
+                "dwc2" => "dwc2: the mainline driver (dtoverlay=dwc2 in config.txt, as MainsailOS sets it)",
+                _ => "dwc_otg: Raspberry Pi's driver (config.txt names no dwc2 overlay)",
+            });
+        }
         // how the screen is mounted (the setting "rotate"): as built, the panel, known mounts; while it runs, the turn now
         if let Some(mut mount) = self.board().ok().and_then(|b| b.screen_mount()) {
             if running {

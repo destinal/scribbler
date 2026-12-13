@@ -27,6 +27,10 @@
   {"key": "extended", "name": "U1 Extended Firmware", "kind": "community", "models": ["snapmaker-u1"],
    "files": ["U1_extended_*.bin"], "version": "^U1_extended_(.+?)(?:_upgrade)?\\.bin$",
    "about": "paxx12's build of Snapmaker's firmware (github.com/paxx12/SnapmakerU1-Extended-Firmware), not Snapmaker's own"},
+  {"key": "dietpi", "name": "DietPi", "kind": "community", "models": ["generic-pi02w"],
+   "files": ["DietPi_RPi234-ARMv8-*.img", "dietpi/DietPi_RPi234-ARMv8-*.img", "pi02w/DietPi_RPi234-ARMv8-*.img"],
+   "version": "^DietPi_RPi234-ARMv8-(\\w+)\\.img$",
+   "about": "DietPi (dietpi.com), the lightest system for the Zero's 512 MB; it doesn't come with Klipper: the recipe pi02w-dietpi puts it on with KIAUH"},
   {"key": "crearmbian", "name": "crearmbian", "kind": "planned", "makers": ["Creality"], "files": [],
    "about": "Armbian for Creality printers; no image has been released yet"}
  ]

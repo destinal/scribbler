@@ -1,0 +1,41 @@
+{
+  "id": "pi02w-dietpi",
+  "title": "Raspberry Pi Zero 2 W with DietPi, Klipper, Moonraker and Mainsail (KIAUH)",
+  "about": "A Klipper printer on a Raspberry Pi Zero 2 W, set up the way a DietPi user does it. The printer's copy of DietPi's card is set for DietPi's unattended first start (AUTO_SETUP_AUTOMATED=1, with DietPi's Git and Python 3 installed by it), the Wi-Fi network 'scribbler' and the serial console; the passwords are left as DietPi ships them. For now the USB port is put on the mainline dwc2 driver, as MainsailOS sets it (dtoverlay=dwc2,dr_mode=host in config.txt): DietPi's own dwc_otg driver isn't emulated well enough yet with a board talking over USB. KIAUH, from its official GitHub, then installs Klipper, Moonraker, Mainsail and nginx with its own command line, as the dietpi user. KIAUH's settings (kiauh.cfg) pin Klipper to the commit the SKR Pico's firmware was built from, so that the two match. The printer is the example in the recipe's printer.cfg: a small CoreXY printer on a BTT SKR Pico in the Zero's USB port. Outside access is on only while this is set up (DietPi's updates, KIAUH's downloads), and off again in the golden printer.",
+  "models": ["generic-pi02w"],
+  "firmware": ["DietPi_RPi234-ARMv8-*"],
+  "needs": [
+    {"file": "${work}/cache/klipper-generic/klipper-skr-pico.uf2",
+     "how": "the SKR Pico's Klipper firmware, built as for the other generic printers: tools/build-klipper-generic.sh skr-pico e6c3e65fd583f2759f60dbec20a559e45d08fbd3 (the Klipper commit this recipe pins), with SCRIBBLER_WORK set to this program's work folder"}
+  ],
+  "from": {"new": {"os": "dietpi", "adb": true, "network": "wifi", "first_boot": "unattended", "dietpi_software": "git,python3", "usb_driver": "dwc2",
+                   "cfg": "${recipe_files}/pi02w-skr-pico.cfg", "fw.mcu": "${work}/cache/klipper-generic/klipper-skr-pico.uf2"}},
+  "params": {
+    "klipper": {"default": "e6c3e65fd583f2759f60dbec20a559e45d08fbd3", "about": "the Klipper commit KIAUH checks out (v0.14.0-7, MainsailOS 3.0.2's): the SKR Pico's firmware must be built from the same one"},
+    "kiauh": {"default": "8f5b21280c1e6be6963a7add63484a35c49d8d94", "about": "the KIAUH commit used (2026-11-10, with its command line: kiauh.sh install ...)"}
+  },
+  "steps": [
+    {"set": {"outside": "on"}, "say": "outside access on, only while it is set up: DietPi's updates and KIAUH's downloads"},
+    {"start": true, "say": "switch it on: DietPi's unattended first start (updates, Git, Python 3)"},
+    {"adb": "cat /boot/dietpi/.install_stage", "until": "^2", "timeout": "3h", "every": "30s", "connect": "30m", "say": "DietPi's first start done (install stage 2)"},
+    {"wait": "running", "timeout": "15m", "say": "the Pi up (DietPi may restart it at the end of its first start)"},
+    {"adb": "cat /boot/dietpi/.install_stage; git --version; python3 --version", "expect": "(?s)^2.*git version.*Python 3", "connect": "15m", "say": "DietPi set up, with Git and Python 3"},
+    {"adb": "sudo -u dietpi -H sh -c 'rm -rf ~/kiauh && git clone https://github.com/dw-0/kiauh.git ~/kiauh && git -C ~/kiauh checkout -q ${kiauh} && sed \"s#^    https://github.com/Klipper3d/klipper\\$#    https://github.com/Klipper3d/klipper, ${klipper}#\" ~/kiauh/default.kiauh.cfg > ~/kiauh/kiauh.cfg && grep -A1 \"^repositories\" ~/kiauh/kiauh.cfg | head -2'", "expect": "klipper, ${klipper}", "timeout": "15m", "say": "KIAUH from github.com/dw-0/kiauh, its settings pinning Klipper to ${klipper}"},
+    {"adb_bg": "sudo -u dietpi -H env TERM=xterm sh -c 'cd ~ && ~/kiauh/kiauh.sh install klipper --count 1'", "log": "/tmp/kiauh-klipper.log", "timeout": "3h", "say": "KIAUH: install Klipper"},
+    {"adb_bg": "sudo -u dietpi -H env TERM=xterm sh -c 'cd ~ && ~/kiauh/kiauh.sh install moonraker --create-example-cfg'", "log": "/tmp/kiauh-moonraker.log", "timeout": "3h", "say": "KIAUH: install Moonraker, with its example moonraker.conf (what its menu offers)"},
+    {"adb_bg": "sudo -u dietpi -H env TERM=xterm sh -c 'cd ~ && ~/kiauh/kiauh.sh install mainsail --port 80 --install-config'", "log": "/tmp/kiauh-mainsail.log", "timeout": "1h", "say": "KIAUH: install Mainsail (nginx on port 80) with its recommended configuration"},
+    {"adb": "sudo -u dietpi git -C /home/dietpi/klipper describe --tags; systemctl is-active klipper moonraker nginx", "expect": "(v[0-9][^\\n]*)\\nactive\\nactive\\nactive", "capture": "klipper_version", "say": "Klipper, Moonraker and nginx running"},
+    {"adb": "systemctl restart klipper && echo restarted", "say": "Klipper started again, now with mainsail.cfg there"},
+    {"wait": "ready", "timeout": "30m", "say": "Klipper ready (asked through Moonraker)"},
+    {"adb": "sudo -u dietpi git -C /home/dietpi/moonraker describe --tags --always", "capture": "moonraker_version", "say": "Moonraker's version"},
+    {"adb": "grep -o '\"version\": *\"[^\"]*\"' /home/dietpi/mainsail/release_info.json || echo '\"version\": \"(not said)\"'", "expect": "\"version\": *\"([^\"]+)\"", "capture": "mainsail_version", "say": "Mainsail's version"},
+    {"adb": "cat /boot/dietpi/.version", "expect": "G_DIETPI_VERSION_CORE=(\\d+)", "capture": "dietpi_core", "say": "DietPi's version"},
+    {"set": {"outside": "off"}, "say": "outside access off again"},
+    {"adb": "sync; (sleep 2; systemctl poweroff) > /dev/null 2>&1 & echo shutting down", "say": "shut down from inside, as you would before taking the power away (the card's file systems closed cleanly)"},
+    {"wait": "off", "timeout": "10m", "say": "the Pi is off"}
+  ],
+  "result": {
+    "snapshot": "pi02w-dietpi",
+    "note": "Raspberry Pi Zero 2 W with DietPi (v${dietpi_core}) after its unattended first start, and Klipper ${klipper_version}, Moonraker ${moonraker_version} and Mainsail installed by KIAUH, with the example printer.cfg (a small CoreXY printer on a BTT SKR Pico on USB). Wi-Fi 'scribbler', serial console on, USB on the dwc2 driver (as MainsailOS sets it), adb (nocry-adbd). Outside access off. Shut down from inside at the end. Took ${took} by the recipe."
+  }
+}

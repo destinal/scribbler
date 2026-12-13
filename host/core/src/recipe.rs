@@ -74,6 +74,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ("sparkx-stock.json", include_str!("../recipes/sparkx-stock.json")),
     ("creator5-ocfs.json", include_str!("../recipes/creator5-ocfs.json")),
     ("creator5-pro-ocfs.json", include_str!("../recipes/creator5-pro-ocfs.json")),
+    ("pi02w-dietpi.json", include_str!("../recipes/pi02w-dietpi.json")),
 ];
 
 /// The kinds of step.
@@ -113,7 +114,46 @@ const HOST_LOG: &str = "host:";
 
 const TOP: &[&str] = &[
     "id", "title", "about", "models", "firmware", "from", "settings", "speedups", "params", "logs", "screen", "steps", "result", "comment",
+    "needs",
 ];
+
+/// Files that come with shipped recipes (a printer.cfg a recipe makes its printer with): written to
+/// `recipe_files()` when a recipe is made, named in a recipe's "from" as "${recipe_files}/NAME".
+const SHIPPED_FILES: &[(&str, &str)] = &[("pi02w-skr-pico.cfg", include_str!("../recipes/pi02w-skr-pico.cfg"))];
+
+/// Where the shipped recipes' files are written for use.
+pub fn recipe_files() -> PathBuf {
+    paths::work().join("recipes").join("files")
+}
+
+/// "${work}" and "${recipe_files}" (and parameters' defaults) in the options a recipe makes its new printer with;
+/// the shipped files written where they are named.
+fn new_options(r: &Recipe, opts: &Map<String, Value>, dir: &Path) -> Result<Value> {
+    std::fs::create_dir_all(dir)?;
+    for (name, text) in SHIPPED_FILES {
+        crate::extlinux::write_if_changed(&dir.join(name), text.as_bytes())?;
+    }
+    let mut vars: HashMap<String, String> = HashMap::new();
+    for (k, p) in r.v["params"].as_object().into_iter().flatten() {
+        vars.insert(k.clone(), text(&p["default"]));
+    }
+    vars.insert("work".into(), paths::work().to_string_lossy().into_owned());
+    vars.insert("recipe_files".into(), dir.to_string_lossy().into_owned());
+    subst_value(&Value::Object(opts.clone()), &vars)
+}
+
+/// What a recipe needs on this computer before it can be made ("needs": [{"file", "how"}], "${work}" in a file's
+/// path): the first one missing, said with how to get it.
+fn check_needs(r: &Recipe) -> Result<()> {
+    let work = paths::work().to_string_lossy().into_owned();
+    for n in r.v["needs"].as_array().into_iter().flatten() {
+        let file = n["file"].as_str().unwrap_or("").replace("${work}", &work);
+        if !Path::new(&file).is_file() {
+            bail!("the recipe {} needs {file}: {}", r.id, n["how"].as_str().unwrap_or("see the recipe"));
+        }
+    }
+    Ok(())
+}
 
 pub struct Recipe {
     pub id: String,
@@ -311,6 +351,9 @@ pub fn validate(v: &Value) -> Result<()> {
     }
     if !v["result"]["snapshot"].is_string() {
         bail!("{id}: \"result\" has the snapshot's name (\"${{model}}\" may be in it)");
+    }
+    if !v["needs"].is_null() && !v["needs"].as_array().is_some_and(|a| a.iter().all(|n| n["file"].is_string() && n["how"].is_string())) {
+        bail!("{id}: \"needs\" is a list of {{\"file\", \"how\"}}");
     }
     Ok(())
 }
@@ -1564,8 +1607,9 @@ fn make_it(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
     let printer_name = format!("recipe {} {tag}", r.id);
     // what it starts from: a new printer, or the golden printer of the recipe before it
     let f = &r.v["from"];
+    check_needs(&r)?;
     let (id, base_took) = if let Some(opts) = f["new"].as_object() {
-        let mut opts = Value::Object(opts.clone());
+        let mut opts = new_options(&r, opts, &recipe_files())?;
         if opts["adb"] == true {
             opts["adb"] = json!(find_adbd(&model, o.adbd.as_deref())?.to_string_lossy());
         }
@@ -1683,6 +1727,24 @@ fn make_it(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// the Zero 2 W's recipe: its printer.cfg comes with this program, "${work}" and "${recipe_files}" are filled in,
+    /// and what it needs is said with how to get it
+    #[test]
+    fn pi02w_dietpi_new_printer_options() {
+        let r = find("pi02w-dietpi").unwrap();
+        let dir = std::env::temp_dir().join(format!("scribbler-recipe-files-{}", std::process::id()));
+        let opts = new_options(&r, r.v["from"]["new"].as_object().unwrap(), &dir).unwrap();
+        let cfg = PathBuf::from(opts["cfg"].as_str().unwrap());
+        assert!(cfg.is_file() && std::fs::read_to_string(&cfg).unwrap().contains("[include mainsail.cfg]"), "{cfg:?}");
+        assert!(opts["fw.mcu"].as_str().unwrap().ends_with("cache/klipper-generic/klipper-skr-pico.uf2"));
+        assert!(!opts.to_string().contains("${"), "{opts}");
+        assert_eq!((opts["first_boot"].as_str(), opts["dietpi_software"].as_str()), (Some("unattended"), Some("git,python3")));
+        assert!(validate(&json!({"id": "x", "models": ["generic-pi02w"], "from": {"new": {}}, "steps": [],
+                                 "result": {"snapshot": "x"}, "needs": [{"file": "a"}]}))
+        .is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// adb_bg's marker is on a line of its own, with the command's status, whether or not its
     /// output ended in a newline

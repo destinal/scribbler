@@ -173,6 +173,11 @@ impl Endpoints {
         Endpoints { run: run.to_path_buf(), ports: Default::default() }
     }
 
+    /// The run folder the endpoints are in.
+    pub fn run_dir(&self) -> &Path {
+        &self.run
+    }
+
     /// Of a printer that was started.
     pub fn load(run: &Path) -> Endpoints {
         let ports = std::fs::read(run.join("endpoints.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());

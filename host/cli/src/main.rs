@@ -75,6 +75,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      dietpi-wifi.txt): wifi_network=scribbler (WPA2, the default) or scribbler-open.
                                      Its serial console is turned on there too (console=serial0,115200 in cmdline.txt,
                                      as raspi-config does), unless printer.cfg puts a board on the header's UART.
+                                     On a DietPi card: first_boot=unattended (DietPi's unattended first start,
+                                     AUTO_SETUP_AUTOMATED=1) with dietpi_software=git,python3 (DietPi software it
+                                     installs then). usb_driver=dwc2: the USB port on the mainline dwc2 driver, as
+                                     MainsailOS sets it (config.txt); for now the recipe pi02w-dietpi sets it, until the
+                                     emulator runs DietPi's own dwc_otg driver well.
                                      boot: the boot loader of a new Ingenic printer (the Nebula Pad's and the K1's
                                      families) - factory: Creality's, with the partition table from a factory package
                                      of the family (one you already have, or the Ender-3 V3 KE's or K1's, fetched from
