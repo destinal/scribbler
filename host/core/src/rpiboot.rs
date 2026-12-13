@@ -658,7 +658,7 @@ pub fn first_start_files(card: &Path, setup: &FirstStart) -> Result<Vec<String>>
 /// The file a Raspberry Pi's emulator leaves in its run folder when the system rebooted (or was reset) and the
 /// emulator ended for it (`-action reboot=shutdown`, qemu/hw/arm/raspi3b_scribbler.c): the run starts the board
 /// again, `boot_files` done anew from the card first - as the board's firmware reads config.txt and cmdline.txt at
-/// every start, so that Raspberry Pi OS's first start, which changes the disk's ID and cmdline.txt before rebooting,
+/// every start, so that a restart after Raspberry Pi OS's first start, which changes the disk's ID and cmdline.txt,
 /// comes back up.
 pub const REBOOTED: &str = "rebooted";
 

@@ -458,7 +458,7 @@ static void pi3b_reset(MachineState *machine, ResetType type)
 
 /*
  * The board's firmware reads the card's config.txt and cmdline.txt again at every start, a reboot of the system's
- * own too; Raspberry Pi OS's first start changes the disk's ID and cmdline.txt before its reboot.  This machine is
+ * own too; Raspberry Pi OS's first start changes the disk's ID and cmdline.txt.  This machine is
  * given the firmware's part once, by the program that starts it (host/core/src/rpiboot.rs).  So, run with
  * "-action reboot=shutdown", a reboot (the system's, its watchdog's, a reset asked for) ends the emulator after it
  * leaves PI3B_REBOOTED in the folder it runs in: the program then does the firmware's part again from the card and

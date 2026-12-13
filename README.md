@@ -2056,8 +2056,10 @@ image file stays as it is, and `status` shows what was set (`card_setup`).
   puts them on, as on a real DietPi. On a DietPi card printer.cfg goes to /home/dietpi/printer_data/config.
 - **Reboots:** when the Pi reboots itself (or its watchdog resets it), scribbler starts it again from the card, reading
   config.txt and cmdline.txt anew as the Pi's firmware does, and a kernel an update installed. Raspberry Pi OS's first
-  start (MainsailOS's) changes the disk's ID and cmdline.txt before it reboots; before 0.1.32 the second start then
-  didn't find its system.
+  start (MainsailOS's) changes the disk's ID and cmdline.txt; before 0.1.32 a restart after that didn't find its
+  system. MainsailOS's first start doesn't reboot by itself: the restart seen on new cards was its watchdog, which
+  fired while systemd reloaded itself on a busy computer, and since 0.1.32 the Pi's time is kept to what it gets
+  done while its watchdog runs, so the first start goes through to Klipper in one go.
 
 ### The Creality Hi (F018, firmware 1.1.0.79)
 
