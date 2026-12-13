@@ -2820,7 +2820,7 @@ has been offered to QEMU.
   taken for a fault of the guest's and the controller declared dead. Two queued network
   frames at full speed are 48 packets: a USB network adapter died under its first large
   transfer. The rest now waits for the next frame.
-- *USB, DWC2* (`hw/usb/hcd-dwc2.c`; the K1 family's controller): a device asking a suspended
+- *USB, DWC2* (`hw/usb/hcd-dwc2.c`; the K1 family's and the Raspberry Pi's controller): a device asking a suspended
   port to wake up - a hub that got a stick plugged in, after Linux had put the empty hub and
   the port to sleep - raised the port interrupt with no change bit set, which no driver can
   acknowledge: an interrupt storm, and the stick never found. It now drives resume and raises
@@ -2838,7 +2838,13 @@ has been offered to QEMU.
   nothing read. Such INs are now asked of the device in its own packet size and the rest is
   handed out on the next ones. Split transactions (a full-speed device behind a high-speed
   hub's transaction translator) were not there at all; control, bulk and interrupt splits
-  are done now (not isochronous).
+  are done now (not isochronous). The channel interrupt in GINTSTS stayed set after the
+  driver masked the channel in HAINTMSK, because QEMU only looked at the mask when a channel's
+  own bit changed; on the hardware it simply follows HAINT and HAINTMSK. Raspberry Pi's own
+  driver, dwc_otg, masks every channel its FIQ handler leaves to the normal interrupt, so the
+  USB interrupt stayed up: a storm that at times starved every other interrupt of the GPU (the
+  SD card, the firmware's mailbox, the Wi-Fi), with I/O errors on the card (DietPi on a Zero
+  2 W with a USB controller board).
 - *USB mass storage* (`hw/usb/dev-storage.c`): when a SCSI command gave less data than the
   host's command block asked for, the stick padded the WHOLE packet the controller offered,
   not just up to the asked length. The DWC2 driver rounds an IN up to whole packets - 512
