@@ -16477,3 +16477,16 @@ Creality's own K1 program with Klipper v0.14 on the Pi, a hub on the Zero's port
   generic models have no "bed" in models.json, so a 300 x 300 Pi printer was drawn 220 x 220 (the GUI's default) with
   the head running off it. Modelled printers now show their file's figures: K1C 220 x 220 x 255 (models.json 250 high),
   KE 220 x 225 x 246 (220 x 220 x 240), Creator 5 250 x 250 x 270 (280^3; the simulation's bed_size was 250 all along).
+- **The emulated Creator 5 Pro's shutdown at T0's pick-up** ("#output: Timer too close count=1", then "Stepper too far
+  in past"): not the chip. Klipper sent the move off the calibration pin (600 mm/s, ~13000 steps) after its first
+  step was due: 4 and 24 ms in ocfs7's runs (load 9-16), 61 ms in c5fix's (load 12-47), 11-47 ms with simulated
+  chips (which let a late move pass; Kalico's sched.c runs a late timer late and stepper.c then shuts down at the
+  next move). Kalico starts a move from rest 250 ms ahead and generates its steps just in time (motion_queuing.py
+  BGFLUSH_*). The board-state poll (c5fix-work/bin/clockwatch.py, the chip's "state" over QMP every 50 ms) showed the
+  board flat out for 1.38 s after the last probe with nothing queued, the host giving it 89 % (share 672-1000), the
+  factor at 1. The starved board's floor (cpu-timers.c: 1000 / share) applied only while a deadline was open or steps
+  were queued. Now each chip keeps its ScribblerClock.moving bit KW_MOVE_HOLD_NS (2 s) after its steps run out. With
+  it: the floor at 1.1-2.6 through that stretch, the move came 38 ms ahead, print complete on emulated chips.
+  Left: the move's margin stays small (the emulated X2600 is slower than the real one at Klipper's Python and step
+  generation, and scribbler does not slow for that by design); one homing move in the same run came 15.9 ms late
+  (Timer too close count=2, no shutdown: no next move followed).

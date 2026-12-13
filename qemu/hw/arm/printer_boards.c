@@ -848,6 +848,23 @@ static int kw_moves(KWatch *k, int64_t ns, int64_t *free_in)
  */
 #define KW_REACH_LOW        (500 * 1000000LL)
 
+/*
+ * How long after its queued steps have run out a chip still counts as moving for the board's watch
+ * (ScribblerClock.moving): Klipper between two moves of one sequence.  What that bit does there is the
+ * starved board's floor (cpu-timers.c): a board flat out and short of the host's CPU is slowed by what
+ * the host withholds (1000 / share) - only that, never for being busy - while steps are queued; and it
+ * must hold between the moves too.  Klipper makes each move's steps just before they are due - Kalico
+ * starts a move from rest 250 ms ahead (buffer_time_start) and generates its steps in the background,
+ * BGFLUSH_*, at most 0.2 to 0.4 s ahead - so what its computer does between two moves decides whether
+ * the next one comes in time.  Seen on a Creator 5 Pro on emulated chips (OCFS's Kalico, host load
+ * 12-47, 2026-12-12): after the calibration pin's last probe the board computed flat out for 1.38 s
+ * with nothing queued (the tool pick-up's macros, MCLib's calibration, then the 600 mm/s move's 13000
+ * steps), the host giving it 89 % of what it wanted, no factor asked; the move came 61 ms after its
+ * first step was due, and Kalico's mainboard shut down ("Timer too close", run late, then "Stepper too
+ * far in past").  The same move came 4 to 24 ms late in ocfs7's runs (load 9-16) and on time at load 7.
+ * A board that computes and gets all it wants is not slowed by this; nor is an idle one, after the hold.
+ */
+#define KW_MOVE_HOLD_NS     (2 * NANOSECONDS_PER_SECOND)
 #define KW_TRS_TIGHT_PM     600
 /*
  * Klipper's start-up with a chip - its dictionary asked for, the configuration sent, the clocks
@@ -6120,6 +6137,7 @@ struct BoardState {
     int64_t kw_rt, kw_since, kw_least;  /* when it was last reckoned (host's time); the episode's start; least time left, ns */
     bool kw_armed;                      /* a deadline is open: said in ScribblerClock.armed, for the board's emulator */
     bool kw_moving, kw_pressed;         /* ... steps ahead, the board late (kw_lead()): ScribblerClock.moving, .pressed */
+    int64_t kw_moved_at;                /* when steps were last queued ahead here (the chip's time; 0: never) - KW_MOVE_HOLD_NS */
     int64_t kw_lead_low;                /* the least time a command came with in this episode, when that slowed time; INT64_MAX none */
     int64_t kw_reach_low;               /* the least reach of the steps queued in this episode, when that slowed time (kw_reach_pct()); INT64_MAX none */
     int64_t kw_short_low;               /* ... when it did not (kw_reach_unguarded()); INT64_MAX none */
@@ -9673,9 +9691,14 @@ static void kw_tick(void *opaque)
             qatomic_and(&c->armed, ~(1 << s->chip));
         }
     }
-    /* for the board's watch: whether something moves here, whether the board is late (kw_lead()) */
+    /* for the board's watch: whether something moves here (or did a moment ago: KW_MOVE_HOLD_NS), whether the board is late (kw_lead()) */
     moving = kw_step_ahead(&s->kw, now) > 0 || (s->w && (qatomic_read(&s->w->slow) & SLOW_ACCEL_ON(s->chip))) ||
              s->kw.config_until > now;
+    if (moving) {
+        s->kw_moved_at = now;
+    } else if (s->kw_moved_at && now - s->kw_moved_at < KW_MOVE_HOLD_NS) {
+        moving = true;                  /* (between two moves of a sequence: the starved board's floor holds) */
+    }
     pressed = kw_board_late(&s->kw, now, open) || (s->sim && kw_accel_late(&s->kw, now));
     if (moving != s->kw_moving) {
         s->kw_moving = moving;
