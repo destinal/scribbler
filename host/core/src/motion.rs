@@ -11,10 +11,13 @@
 //!   (the nozzle keeps the last one's), 1 + 4 * box + slot from a filament box or a feed unit's
 //!   inlet, 65 + n the nozzle changer's hot end n or the tool head n of a printer whose heads
 //!   each have a dock; its colour where a tag, the settings or the printer say it;
-//! - `head <ms> <carried> <dock>`: tool heads that each have a dock (the Snapmaker U1) - the head
-//!   the carriage carries from now on and the dock the carriage stands in, each -1 for none. From
-//!   the simulator, at the moment the latch takes a head or lets it go; the axes' E is the
-//!   carried head's filament.
+//! - `head <ms> <carried> <dock> [<x> <y> <z>]`: tool heads that each have a dock (the Snapmaker
+//!   U1, the FlashForge Creator 5) - the head the carriage carries from now on and the dock the
+//!   carriage stands in, each -1 for none; and where the carried head's nozzle is against the
+//!   carriage's point that the axes' lines give, mm (a record from before 2026-12-12 does not say:
+//!   0). From the simulator, at the moment the latch takes a head or lets it go; the axes' E is
+//!   the carried head's filament, and its plastic is laid at the axes' place plus that offset (the
+//!   Creator 5's nozzles hang 2.5 mm below its carriage's probe pin, where Klipper's Z counts from).
 //!
 //! Plastic is laid where the nozzle moves while the extruder turns and is not pulled back far
 //! below the furthest it has been: a travel (the extruder standing) lays nothing, nor does
@@ -134,6 +137,8 @@ pub struct Model {
     /// tool heads with docks: the head on the carriage and the dock the carriage stands in (-1:
     /// none), once the record said (`head` lines)
     pub head: Option<(i32, i32)>,
+    /// ... and where the carried head's nozzle is against the axes' place, mm (0 with none)
+    pub nozzle_off: [f64; 3],
     /// "Clear the bed" (bedclear.rs): the run's mark beside motion.log, the stamp of the last one
     /// taken in, and where in motion.log the bed is to be cleared (once read that far)
     mark: PathBuf,
@@ -163,6 +168,7 @@ impl Model {
             held: None,
             stood: false,
             head: None,
+            nozzle_off: [0.0; 3],
             mark: path.with_file_name(crate::bedclear::MARK),
             mark_seen: 0,
             clear_at: None,
@@ -204,6 +210,7 @@ impl Model {
             self.pos = None;
             self.feed = 0;
             self.head = None;
+            self.nozzle_off = [0.0; 3];
             self.clear();
         }
         // (where the lines not yet taken in start)
@@ -258,15 +265,19 @@ impl Model {
             return;
         }
         if line.starts_with("head ") {
-            let w: Vec<i32> = words.skip(2).map_while(|n| n.parse().ok()).collect();
-            if let [carried, dock] = w[..] {
-                if self.head.is_some_and(|h| h.0 != carried) {
+            let w: Vec<&str> = words.skip(2).collect();
+            let ids: Vec<i32> = w.iter().take(2).map_while(|n| n.parse().ok()).collect();
+            if let [carried, dock] = ids[..] {
+                let off: Vec<f64> = w.iter().skip(2).take(3).map_while(|n| n.parse().ok()).filter(|v: &f64| v.is_finite()).collect();
+                let off = if off.len() == 3 { [off[0], off[1], off[2]] } else { [0.0; 3] };
+                if self.head.is_some_and(|h| h.0 != carried) || off != self.nozzle_off {
                     self.end_purge(); // what was coming out was the other head's
                     self.end_run();
                     self.laid = false;
                     self.held = None;
                 }
                 self.head = Some((carried, dock));
+                self.nozzle_off = off;
             }
             return;
         }
@@ -365,7 +376,8 @@ impl Model {
             // the nozzle standing: filament pushed out beyond the furthest is a purge; filament
             // pulled back ends the strand (a retraction)
             if beyond > 1e-4 {
-                let at = [last[1] as f32, last[2] as f32, last[3] as f32];
+                let o = self.nozzle_off;
+                let at = [(last[1] + o[0]) as f32, (last[2] + o[1]) as f32, (last[3] + o[2]) as f32];
                 match &mut self.purge {
                     Some(q) => q[3] += beyond as f32,
                     None => self.purge = Some([at[0], at[1], at[2], beyond as f32]),
@@ -384,16 +396,18 @@ impl Model {
         // moving: laying plastic while the extruder turns and is not pulled back far
         let top = self.e_max.unwrap_or(p[4]);
         let laying = turning && top - p[4] < PA_SLACK && (de > 0.0 || self.laid || self.held.is_some());
-        let (a, b) = ([last[1], last[2]], [p[1], p[2]]);
+        // (where the nozzle laying it is: the carried head's, its offset from the axes' place)
+        let o = self.nozzle_off;
+        let (a, b, z) = ([last[1] + o[0], last[2] + o[1]], [p[1] + o[0], p[2] + o[1]], p[3] + o[2]);
         let len = dx.hypot(dy);
         if laying {
             // the filament per mm, over the last FLOW_MM or so
             let keep = (1.0 - len / FLOW_MM).max(0.0);
             self.flow = (self.flow.0 * keep + de, self.flow.1 * keep + len);
             if let Some(h) = self.held.take() {
-                self.lay([h[0], h[1]], [h[2], h[3]], p[3]); // the extruder stood a moment within the line
+                self.lay([h[0], h[1]], [h[2], h[3]], z); // the extruder stood a moment within the line
             }
-            self.lay(a, b, p[3]);
+            self.lay(a, b, z);
             self.laid = true;
         } else if !turning && top - p[4] < 1e-3 && (self.laid || stood) && self.held.is_none() {
             // the extruder standing at its furthest, right after a line or after the nozzle stood
@@ -701,6 +715,38 @@ mod tests {
         m.end_run();
         assert_eq!(m.feeds, vec![feed_word(65, Some(0xE53935)), feed_word(66, None)]);
         assert!((m.strands[1][0] - 30.0).abs() < 0.01 && (m.strands[1][2] - 50.0).abs() < 0.01, "{:?}", m.strands);
+    }
+
+    #[test]
+    fn a_carried_heads_plastic_is_laid_at_its_nozzle() {
+        // a Creator 5: T2's nozzle hangs 2.484 mm below the carriage's pin, 0.25 mm right and 0.805 mm to the
+        // front; Klipper's Z offset lifts the carriage by as much, so the axes say 2.784 for a first layer at 0.30
+        let lines: Vec<String> = [
+            "head 0 2 -1 0.250 -0.805 -2.484",
+            "0 10 10 2.784 0 220 60",
+            "4 20 10 2.784 0.4 220 60",
+            "8 30 10 2.784 0.8 220 60",
+            "head 9 2 -1 0.250 -0.805 -2.484", // said again: nothing ends
+            "12 40 10 2.784 1.2 220 60",
+            "16 40 10 2.784 4.2 220 60", // a purge, standing
+            "20 41 10 2.784 4.2 220 60",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let mut m = model(&lines);
+        assert_eq!(m.nozzle_off, [0.25, -0.805, -2.484]);
+        m.end_run();
+        assert_eq!(m.strands.len(), 1, "{:?}", m.strands);
+        let s = m.strands[0];
+        assert!((s[0] - 10.25).abs() < 1e-3 && (s[1] - 9.195).abs() < 1e-3 && (s[2] - 40.25).abs() < 1e-3, "{s:?}");
+        assert!((s[4] - 0.3).abs() < 1e-3, "{s:?}");
+        assert_eq!(m.purges.len(), 1);
+        assert!((m.purges[0][0] - 40.25).abs() < 1e-3 && (m.purges[0][2] - 0.3).abs() < 1e-3, "{:?}", m.purges);
+        // a record from before the offset was said: the axes' place, as before
+        let m = model(&["head 0 0 -1".to_string(), "0 10 10 0.3 0 220 60".to_string(), "4 20 10 0.3 0.4 220 60".to_string()]);
+        assert_eq!(m.nozzle_off, [0.0; 3]);
+        assert!((m.run.unwrap()[4] - 0.3).abs() < 1e-6);
     }
 
     #[test]

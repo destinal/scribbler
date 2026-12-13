@@ -514,6 +514,13 @@ protected:
                 memcpy(recordHead, h, sizeof h);
                 changed = true;
             }
+            double o[3] = {0, 0, 0};
+            nvm_motion_nozzle_offset(motion, o);
+            const QVector3D off{float(o[0]), float(o[1]), float(o[2])};
+            if (off != recordNozzleOff) {
+                recordNozzleOff = off;
+                changed = true;
+            }
         }
         const quint64 np = nvm_motion_purge_count(motion);
         if (np > nPurges) {
@@ -1272,7 +1279,10 @@ protected:
                     continue;
                 // (docks along Y: the look's Y for each - the status gives one Y, the first dock's)
                 const float dy = float(i < T.ys.size() ? T.ys[i] : told ? dockY : T.y);
-                const QVector3D at = on ? nozzleAt : QVector3D(float(told ? dockX[i] : T.x[i]) + T.latch[i], dy, nz);
+                // (the carried head where the record puts its nozzle: the Creator 5's hang 2.5 mm below the carriage's
+                // point, as its plastic is laid)
+                const QVector3D at = on ? nozzleAt + (recordHead[0] ? recordNozzleOff : QVector3D())
+                                        : QVector3D(float(told ? dockX[i] : T.x[i]) + T.latch[i], dy, nz);
                 float own[3];
                 toolColour(i, own);
                 for (const Bar &b : T.parts[size_t(i)]) {
@@ -1816,6 +1826,7 @@ protected:
     QVector<double> dockX;
     QVector<int> dockAt;
     int dockTool = -1;
+    QVector3D recordNozzleOff;          // ... where its nozzle is against the carriage's point (nvm_motion_nozzle_offset)
     int recordHead[3] = {0, -1, -1};    // ... as the record has it (nvm_motion_head): said at all, the head carried, the dock stood in
     QString lookId;                     // the model, whose look is drawn (setLook())
     int cfsBoxes = 0, unitSetting = -1; // what is fitted (setFitted())

@@ -1,6 +1,7 @@
 //! The height check ("printing at the wrong height"): while a print lays plastic, how high the nozzle
 //! truly is over the bed under it - the board's own physics, written into motion.log as "h" lines
-//! (printer_boards.c motion_report: the bed's shape and the Z motors' tilt in it) - against the
+//! (printer_boards.c motion_report: the bed's shape and the Z motors' tilt in it; on a printer whose
+//! tool heads each have a dock, the carried head's nozzle, and "h <ms> -" with none carried) - against the
 //! height the G-code asked for there. The G-code's height is read from the file being printed, at
 //! the place Klipper's virtual_sdcard has reached (print_stats / virtual_sdcard, through Moonraker
 //! or Klipper's own socket over adb): the Z of the last move there that extrudes, so a Z-hop or a
@@ -482,5 +483,26 @@ mod tests {
         assert_eq!(check_setting(&json!("off")), Ok(None));
         assert_eq!(check_setting(&json!("0.8")), Ok(Some(0.8)));
         assert!(check_setting(&json!("abc")).is_err());
+    }
+
+    #[test]
+    fn the_height_is_the_carried_nozzle_s_and_none_without_one() {
+        // a Creator 5's record: the axes say the carriage (2.812), the "h" lines its carried nozzle (0.274);
+        // with no head carried there is no nozzle ("h <ms> -") and nothing counts
+        let dir = std::env::temp_dir().join(format!("scribbler-height-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("motion.log");
+        std::fs::write(
+            &p,
+            "head 0 0 -1 0.000 0.000 -2.538\nh 0 0.274\n0 10.000 10.000 2.812 0.000 220.0 60.0\nh 4 0.274\n\
+             4 20.000 10.000 2.812 0.400 220.0 60.0\nhead 6 -1 0 0.000 0.000 0.000\nh 8 -\n8 30.000 10.000 2.812 0.800 220.0 60.0\n",
+        )
+        .unwrap();
+        let (mut offset, mut last, mut out) = (0, (None, None), Vec::new());
+        read_motion(&p, &mut offset, &mut last, &mut out);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!((out[0].0 - 0.274).abs() < 1e-9 && (out[0].1 - 0.4).abs() < 1e-9, "{out:?}");
+        assert_eq!(last.1, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

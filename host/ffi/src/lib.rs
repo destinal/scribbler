@@ -728,6 +728,16 @@ pub unsafe extern "C" fn nvm_motion_head(m: *const nvm_motion, carried: *mut c_i
 ///
 /// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
 /// during the call.
+/// `to` points to 3 writable doubles.
+#[no_mangle]
+pub unsafe extern "C" fn nvm_motion_nozzle_offset(m: *const nvm_motion, to: *mut f64) {
+    std::ptr::copy_nonoverlapping((*m).0.nozzle_off.as_ptr(), to, 3);
+}
+
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_purge_count(m: *const nvm_motion) -> u64 {
     (*m).0.purges.len() as u64

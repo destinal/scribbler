@@ -30,7 +30,7 @@
 
 typedef struct PlasticRecord {
     uint32_t ms;                    /* since the recording's start (the header's t0), the printer's time */
-    float ux, uy, uz;               /* the stepped place, mm (X and Y from the motors' counts at their steps' times) */
+    float ux, uy, uz;               /* the stepped place, mm (X and Y from the motors' counts at their steps' times); with docked tool heads the carried nozzle's (carried_head_off()) */
     float dx, dy;                   /* the model's deviation of the head from it, mm, along the printer's X and Y */
     int32_t e;                      /* the extruder's count, microsteps (the header's e_spm a millimetre) */
     int16_t hotend;                 /* the hot end's temperature, 0.1 C */
@@ -216,6 +216,16 @@ static void plastic_tick(void *opaque)
     now[0] = fs_stepped(fx, 0);
     now[1] = fs_stepped(fy, 1);
     now[2] = fx->rs.u[2];
+    {
+        /* tool heads with docks: the plastic comes out of the carried head's nozzle, its offset from the carriage's point */
+        const float *o = carried_head_off(s);
+
+        if (o) {
+            now[0] += o[0];
+            now[1] += o[1];
+            now[2] += o[2];
+        }
+    }
     now[3] = dev[m->of_axis[0]][0];
     now[4] = dev[m->of_axis[1]][1];
     ms = t > r->h.t0 ? (uint32_t)((t - r->h.t0 + SCALE_MS / 2) / SCALE_MS) : 0;

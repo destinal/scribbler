@@ -16455,3 +16455,25 @@ Creality's own K1 program with Klipper v0.14 on the Pi, a hub on the Zero's port
   fixed: plastic not laid after an unload (motion.rs), no colours for AMS filament (motion::ams_feed in the runner),
   starved latched too early and "loaded" kept after the tail passed the hub (klipper_sim_oams.c.inc).
 - **Not done:** a second printer (CB1 or SV08: disk at 90 %); the `pi3b-openams` recipe (optional).
+
+## The height check and the 3D view on printers with docked tool heads; the bed the views draw (2026-12-12, job c5fix)
+
+- **The "h" line was the carriage's point, not a nozzle.** `printer_boards.c` motion_report's "h" line (what height.rs
+  compares with the G-code) was nozzle_height() = height_beside(s, 0, 0): on the Creator 5 that is the carriage's probe
+  pin, where Klipper's Z counts from; each tool head's nozzle hangs `tN_measure_z - station_z` (2.484-2.545 mm) below
+  it and Kalico lifts Z by as much. Every Creator 5 print read "floating 2.81 mm". Now printing_nozzle_height(): the
+  carried head's nozzle (height_beside(off) + off_z, head_off of w->tool_on), "h <ms> -" with no head carried (no
+  nozzle: read_motion takes no samples). Printers without docks: nozzle_height() as before.
+- **The other nozzle_height() readers are right as they are:** the piezo (CR-10 SE), CR Touch (touch_check), the
+  strain gauges (gauge_ready), the pad and the eddy coil (board_capture_hz) all sit on printers without docks; the
+  Creator 5 has none of them (its description: gauges [], no pad/eddy/touch). Its own probe reads
+  height_beside(probe.off) - probe.z (the pin: right), and nozzle_press / eddy_fixture_press already use head_off.
+- **Where the plastic goes:** the "head" line now says the carried nozzle's offset ("head ms carried dock x y z");
+  runner.rs HeadWatch passes it on; motion.rs lays strands and purges at the axes' place plus it (X/Y too: T2 is
+  0.25/-0.805 off); the plastic recorder (plastic_rec.c.inc) adds it to the stepped place; the window draws the carried
+  head at nozzleAt + it (ffi nvm_motion_nozzle_offset). Records from before have no offset: 0, as before.
+- **The bed the views draw** (status "bed"): from the printer's hardware file (mechanics.bodies.bed.size, Z from
+  joints.z.range's top; the model's height where there is no Z range), models.json's "bed" only without one. The
+  generic models have no "bed" in models.json, so a 300 x 300 Pi printer was drawn 220 x 220 (the GUI's default) with
+  the head running off it. Modelled printers now show their file's figures: K1C 220 x 220 x 255 (models.json 250 high),
+  KE 220 x 225 x 246 (220 x 220 x 240), Creator 5 250 x 250 x 270 (280^3; the simulation's bed_size was 250 all along).

@@ -372,6 +372,9 @@ uint32_t nvm_motion_feed_now(const nvm_motion *m);
  * the dock the carriage stands in, each -1 for none, as the record says (its `head` lines).
  * 0 if the record does not say (another kind of printer, or an older emulator's record). */
 int nvm_motion_head(const nvm_motion *m, int *carried, int *dock);
+/* ... and where the carried head's nozzle is against the place the axes give, mm (x, y, z into
+ * `to`, 3 doubles): the plastic is laid there. 0, 0, 0 with none carried or not said. */
+void nvm_motion_nozzle_offset(const nvm_motion *m, double *to);
 /* Filament pushed out with the nozzle standing still (purges, as into a filament box's chute):
  * how many there are, and from..from+count of them, 4 floats each (x, y, z of the nozzle, mm of
  * filament) and, if feeds is not NULL, a feed word each. Returns how many were copied. */

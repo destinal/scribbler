@@ -847,6 +847,7 @@ static int kw_moves(KWatch *k, int64_t ns, int64_t *free_in)
  * 305 s so, 45 without - and its renewals and the deadline's own guard tell whether Klipper is late).
  */
 #define KW_REACH_LOW        (500 * 1000000LL)
+
 #define KW_TRS_TIGHT_PM     600
 /*
  * Klipper's start-up with a chip - its dictionary asked for, the configuration sent, the clocks
@@ -6176,6 +6177,7 @@ struct BoardState {
     int64_t motion_pos[NAXIS], motion_at;
     int32_t motion_head;            /* motion_report(): tool_on and dock_in as last said, + 1 (0: not said yet) */
     int64_t motion_head_at;
+    float motion_head_off[3];       /* ... and the carried head's nozzle offset */
 
     /* filament boxes: see box_tick() */
     CfsLink *box_link;
@@ -6398,6 +6400,36 @@ static double height_beside(BoardState *s, double off_x, double off_y)
 static double nozzle_height(BoardState *s)
 {
     return height_beside(s, 0, 0);
+}
+
+/*
+ * Tool heads that each have a dock (the Creator 5, the Snapmaker U1): the carriage's own point is
+ * not a nozzle - the nozzle is the carried head's, its offset (head_off) away; the Creator 5's
+ * hang 2.5 mm below the carriage's probe pin, where Klipper's Z counts from.  The carried head's
+ * offset, or NULL with none on the carriage.  (A printer without docks: NULL too - its nozzle is
+ * the carriage's point.)
+ */
+static const float *carried_head_off(BoardState *s)
+{
+    int on = s->w->tool_on;
+
+    return s->d->dock.n && on > 0 && on <= MIN(NPLACE, s->d->dock.n) ? s->w->head_off[on - 1] : NULL;
+}
+
+/*
+ * How high the nozzle that prints is over the bed under it: the carried head's on a printer with
+ * docks, NAN with no head carried (no nozzle, nothing laid); else nozzle_height().  For the height
+ * check (motion_report()'s "h" line).  The probes, gauges and pads that read nozzle_height() sit on
+ * printers without docks; the docked heads' own sensing goes by head_off already (nozzle_press()).
+ */
+static double printing_nozzle_height(BoardState *s)
+{
+    const float *o = carried_head_off(s);
+
+    if (!s->d->dock.n) {
+        return nozzle_height(s);
+    }
+    return o ? height_beside(s, o[0], o[1]) + o[2] : NAN;
 }
 
 /* a heater's number: 0 the (first) hot end, 1 the bed, 2 and up the further hot ends */
@@ -12352,18 +12384,27 @@ static void motion_report(void *opaque)
     if (s->d->dock.n) {
         /*
          * Tool heads with docks: which head the carriage carries (-1: none) and which dock it
-         * stands in (-1: none), as a line of its own, "head <ms> <carried> <dock>", before the
-         * axes' line of the moment it changed - the axes' lines do not say whose filament E is.
+         * stands in (-1: none), as a line of its own, "head <ms> <carried> <dock> <x> <y> <z>",
+         * before the axes' line of the moment it changed - the axes' lines do not say whose
+         * filament E is.  x, y, z: where the carried head's nozzle is against the carriage's point
+         * the axes' lines give, mm (head_off; 0 with none carried) - the plastic is laid there.
          * Said again every second: a listener that came late learns it.
          */
         int32_t head = 1 + s->w->tool_on + (s->w->dock_in << 8);
+        const float *o = carried_head_off(s), none[3] = { 0, 0, 0 };
 
-        if (head != s->motion_head || now - s->motion_head_at >= NANOSECONDS_PER_SECOND) {
-            g_autofree char *line = g_strdup_printf("head %" PRId64 " %d %d\n", now / SCALE_MS, s->w->tool_on - 1, s->w->dock_in - 1);
+        if (!o) {
+            o = none;
+        }
+        if (head != s->motion_head || memcmp(o, s->motion_head_off, sizeof(s->motion_head_off)) ||
+            now - s->motion_head_at >= NANOSECONDS_PER_SECOND) {
+            g_autofree char *line = g_strdup_printf("head %" PRId64 " %d %d %.3f %.3f %.3f\n", now / SCALE_MS, s->w->tool_on - 1,
+                                                    s->w->dock_in - 1, o[0], o[1], o[2]);
 
             moved |= head != s->motion_head;    /* (with the axes' line, even if the latch took it standing) */
             qemu_chr_fe_write(&s->motion, (const uint8_t *)line, strlen(line));
             s->motion_head = head;
+            memcpy(s->motion_head_off, o, sizeof(s->motion_head_off));
             s->motion_head_at = now;
         }
     }
@@ -12374,11 +12415,14 @@ static void motion_report(void *opaque)
         heater_advance(s, &s->bed);
         if (moved) {
             /*
-             * How high the nozzle truly is over the bed under it, mm (the bed's shape, the Z motors' tilt: nozzle_height()),
-             * before the axes' line of the same moment: "h <ms> <mm>" - what the height check compares with the height the
-             * G-code asked for (host/core height.rs).  A reader of the axes' lines alone passes over it.
+             * How high the nozzle truly is over the bed under it, mm (the bed's shape, the Z motors' tilt; on a printer
+             * with docks the carried head's nozzle: printing_nozzle_height()), before the axes' line of the same moment:
+             * "h <ms> <mm>", or "h <ms> -" with no head carried (no nozzle) - what the height check compares with the
+             * height the G-code asked for (host/core height.rs).  A reader of the axes' lines alone passes over it.
              */
-            g_autofree char *h = g_strdup_printf("h %" PRId64 " %.3f\n", now / SCALE_MS, nozzle_height(s));
+            double nh = printing_nozzle_height(s);
+            g_autofree char *h = isnan(nh) ? g_strdup_printf("h %" PRId64 " -\n", now / SCALE_MS)
+                                           : g_strdup_printf("h %" PRId64 " %.3f\n", now / SCALE_MS, nh);
 
             qemu_chr_fe_write(&s->motion, (const uint8_t *)h, strlen(h));
         }

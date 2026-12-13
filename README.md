@@ -1262,6 +1262,14 @@ heating, Auto Z offset run by `skip_setup`), each row a print with `run-test`:
 The bed's shape is limited to 1.5 mm a corner, so the wrong mesh is 1.5 mm off at its corner, not
 more; the square over it floats 0.86 mm at most. Not run: vase mode.
 
+**Tool heads that each have a dock** (FlashForge Creator 5, Snapmaker U1): the height is that of the
+nozzle of the head the carriage carries, not the carriage's own point. A Creator 5's nozzles hang
+about 2.5 mm below the carriage's probe pin, where Klipper's Z counts from, and its firmware lifts
+Z by the same amount for each head (`tN_measure_z - station_z`). So the axes say 2.81 for a first
+layer the nozzle lays at 0.27 (G-code 0.30). With no head on the carriage there's no nozzle and
+nothing is checked. The 3D view lays each head's plastic at its own nozzle too, X and Y included
+(up to 0.8 mm off the carriage on a Creator 5's T2), and draws the carried head there.
+
 `python3 tools/height-check/matrix.py PRINTER FOLDER` runs the table again on a printer of yours
 (make it a throwaway one: the rows change its bed's shape and its G-code offset, and make a bed
 mesh); tools/height-check/make-gcode.py writes the test prints.

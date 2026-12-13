@@ -348,7 +348,8 @@ impl FeedWatch {
 /// (motion::head_colours, asked of its Moonraker every 10 s beside this) - again when that changes.
 #[derive(Default)]
 struct HeadWatch {
-    said: Option<(i32, i32)>,
+    /// the head carried, the dock stood in and the carried nozzle's offset (its three words, as the simulator said them)
+    said: Option<(i32, i32, String)>,
     tool: Option<(u32, Option<u32>)>,
     colours: Option<std::sync::Arc<std::sync::Mutex<Vec<Option<u32>>>>>,
 }
@@ -406,9 +407,11 @@ impl HeadWatch {
             colours
         });
         let mut out = Vec::new();
-        if self.said != Some((carried, dock)) {
-            self.said = Some((carried, dock));
-            out.push(format!("head {ms} {carried} {dock}"));
+        // (the carried nozzle's offset from the carriage's point, where the simulator says it: motion.rs)
+        let off = if w.len() >= 7 { w[4..7].join(" ") } else { String::new() };
+        if self.said.as_ref() != Some(&(carried, dock, off.clone())) {
+            out.push(if off.is_empty() { format!("head {ms} {carried} {dock}") } else { format!("head {ms} {carried} {dock} {off}") });
+            self.said = Some((carried, dock, off));
         }
         if (0..16).contains(&carried) {
             let fed = (65 + carried as u32, colours.lock().unwrap().get(carried as usize).copied().flatten());
