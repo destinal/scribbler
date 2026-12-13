@@ -1458,7 +1458,7 @@ impl Machine {
                            "running": running, "mods": self.meta["mods"], "settings": self.hw_settings(),
                            "created": self.meta["created"], "started": self.meta["started"], "firmware": self.meta["firmware"],
                            "boot_loader": self.meta["boot_loader"],
-                           "screen": model["screen"], "kinematics": model["kinematics"], "bed": model["bed"],
+                           "screen": model["screen"], "kinematics": model["kinematics"], "bed": view_bed(&self.dir, &model["bed"]),
                            "networks": model.get("networks").cloned().unwrap_or_else(|| json!(["none", "wifi"])),
                            "net_port": self.meta["net_port"], "adb_port": self.meta["adb_port"], "adb_uart_port": self.meta["adb_uart_port"],
                            "adb_paths": crate::adb::paths(self), "dir": self.dir.display().to_string(),
@@ -2761,6 +2761,24 @@ pub fn message_is_error(m: &str) -> bool {
     m.starts_with("!!") || m.starts_with("Error") || m.contains("\"code\":\"key")
 }
 
+/// The bed the views draw (status "bed": [x, y, z] mm): as the printer's own hardware file has it - its bed's
+/// size and how far Z travels - so a generic printer, a drafted or imported configuration and a file edited by
+/// hand show the bed the printer really has; the model's figure where the file says nothing (no file, no bed
+/// size; for the height, no Z range), and null where neither does (the window then draws 220 x 220 x 250).
+fn view_bed(dir: &Path, model_bed: &Value) -> Value {
+    view_bed_from(crate::hw::netlist::bed(dir), model_bed)
+}
+
+fn view_bed_from(file: Option<(f64, f64, Option<f64>)>, model_bed: &Value) -> Value {
+    match file {
+        Some((x, y, z)) => match z.or_else(|| model_bed[2].as_f64()) {
+            Some(z) => json!([x, y, z]),
+            None => json!([x, y, 250.0]),
+        },
+        None => model_bed.clone(),
+    }
+}
+
 /// Bytes a file takes on the disk (an image is mostly holes).
 fn disk_usage(path: &Path) -> u64 {
     #[cfg(unix)]
@@ -2837,6 +2855,28 @@ fn run_dir_among(own: PathBuf, temp: &Path, user: &str, id: &str) -> PathBuf {
 #[cfg(test)]
 mod run_dir_tests {
     use super::*;
+
+    #[test]
+    fn the_bed_drawn_is_the_hardware_files() {
+        // a generic printer (no bed in models.json) drafted from a 300 x 300 configuration with Z to 250
+        let file = json!({"format": 3, "mechanics": {"bodies": {"bed": {"size": [300, 300]}},
+                          "joints": {"z": {"moves": "bed", "range": [-2, 250]}}}});
+        let bed = crate::hw::netlist::bed_of(&file);
+        assert_eq!(bed, Some((300.0, 300.0, Some(250.0))));
+        assert_eq!(view_bed_from(bed, &Value::Null), json!([300.0, 300.0, 250.0]));
+        // the file wins over the model's figure; without a Z range the model's height stays
+        assert_eq!(view_bed_from(bed, &json!([220, 220, 240])), json!([300.0, 300.0, 250.0]));
+        assert_eq!(view_bed_from(Some((235.0, 235.0, None)), &json!([220, 220, 240])), json!([235.0, 235.0, 240.0]));
+        assert_eq!(view_bed_from(Some((235.0, 235.0, None)), &Value::Null), json!([235.0, 235.0, 250.0]));
+        // no file, or none with a bed size: the model's (or null)
+        assert_eq!(crate::hw::netlist::bed_of(&json!({"mechanics": {"bodies": {"bed": {}}}})), None);
+        assert_eq!(view_bed_from(None, &json!([220, 220, 250])), json!([220, 220, 250]));
+        assert_eq!(view_bed_from(None, &Value::Null), Value::Null);
+        // the shipped K1C's file: 220 x 220 as its model says
+        let k1c = crate::hw::netlist::jsonc::parse(include_str!("../parts/printers/creality/k1c.json")).unwrap().value;
+        let (x, y, _) = crate::hw::netlist::bed_of(&k1c["machine"]).unwrap();
+        assert_eq!((x, y), (220.0, 220.0));
+    }
 
     #[test]
     fn socket_paths_stay_short() {

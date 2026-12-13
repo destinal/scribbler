@@ -99,6 +99,26 @@ pub fn adopted(dir: &Path) -> bool {
     }
 }
 
+/// The bed as a hardware file has it, for the views (status "bed"): its size, x and y
+/// (mechanics.bodies.bed.size), and how far Z travels (the top of mechanics.joints.z.range), mm. None
+/// without a bed size; the height None without a Z range.
+pub fn bed_of(file: &Value) -> Option<(f64, f64, Option<f64>)> {
+    let mech = &file["mechanics"];
+    let size = &mech["bodies"]["bed"]["size"];
+    let (x, y) = (size[0].as_f64().filter(|v| *v > 0.0)?, size[1].as_f64().filter(|v| *v > 0.0)?);
+    Some((x, y, mech["joints"]["z"]["range"][1].as_f64().filter(|v| *v > 0.0)))
+}
+
+/// The same out of the printer's own hardware file in `dir` (None: it has none, or it cannot be read).
+pub fn bed(dir: &Path) -> Option<(f64, f64, Option<f64>)> {
+    let text = std::fs::read_to_string(dir.join(super::FILE)).ok()?;
+    let doc = jsonc::parse(&text).ok()?;
+    if doc.value["format"] != json!(FORMAT) {
+        return None;
+    }
+    bed_of(&doc.value)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub enum Level {
     /// for information: a consequence
