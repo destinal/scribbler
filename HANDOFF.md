@@ -16490,3 +16490,28 @@ Creality's own K1 program with Klipper v0.14 on the Pi, a hub on the Zero's port
   Left: the move's margin stays small (the emulated X2600 is slower than the real one at Klipper's Python and step
   generation, and scribbler does not slow for that by design); one homing move in the same run came 15.9 ms late
   (Timer too close count=2, no shutdown: no next move followed).
+
+## Raspberry Pi: the watchdog's resets at the first start, and the SD card's data path (job pisd, 2026-12-12)
+
+Work folder ~/scribbler-work/src/pisd-work (NOTES.md, runs/, guest/ scripts).
+- **The first start's "reboot" was the watchdog** (commit "A Pi's watchdog no longer resets its first start").
+  mainsailos-postrename's `systemctl disable` reloads systemd near the end of the first start; on a busy host PID 1
+  spent over 60 s of the Pi's time in it, flat out and short of the host, systemd (RuntimeWatchdogSec=1m) missed its
+  ping and the PM watchdog reset the board mid-write. The watchdog counts the guest's clock already; the
+  board-bound slow-down now also applies while the board's own watchdog is armed (cpu_clock_board_watchdog).
+  PM_RSTS is kept across a reboot within the run (run/rebooted "rsts", rpiboot::carry_reset, the plan's "rsts").
+- **SD data path** (hw/sd/bcm2835_sdhost.c, a new patch section, and its header): QEMU's model moved data for the
+  last command sent whenever SDHBLC or SDHCFG was written, and kept FIFO leftovers until a device reset. A card
+  still sending for an unstopped CMD18 had 16 words pulled into the FIFO by the next request's SDHBLC write; every
+  transfer after that was 64 bytes late (the stage32 ext4 errors and the superblock at 0x440). Now data moves only
+  during a data command's transfer, a transfer starts with an empty FIFO, SDVDD off empties it.
+  Made at will: guest/mmcioc.py (an open-ended CMD18 through MMC_IOC_CMD, then reads); stress: guest/sdstress.sh.
+- **Proofs (fast heating, outside off, i9-10850K at load 5-16):** see NOTES.md "Runs". Two fresh Zero 2 Ws + SKR
+  Pico (Wi-Fi) and a fresh Pi 3B + Octopus (Ethernet): each one boot to Klipper ready (postrename's reload 43-48 s
+  of the Pi's time), no SD/ext4/watchdog messages, e2fsck clean after a clean poweroff; on one Zero and the Pi 3B
+  three checksummed stress rounds clean and the provocation SAME; PM_RSTS 0x1040 after a reboot from inside,
+  0x1000 after a start from off.
+- **Left:** QEMU's BCM2835 DMA ignores DREQ: a refused SD data command's DMA still completes, and Linux's completion
+  work then runs after the request ended (Oops in bcm2835_finish_data). Seen only after a refused command (the
+  provocation); needs DREQ pacing in hw/dma/bcm2835_dma.c. The README's "MainsailOS's first start ... before it
+  reboots" was the watchdog; with this fix the first start does not reboot.

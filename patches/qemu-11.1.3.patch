@@ -10810,3 +10810,144 @@ diff --git a/include/hw/char/pl011.h b/include/hw/char/pl011.h
      const unsigned char *id;
      /*
       * Since some users embed this struct directly, we must
+diff --git a/hw/sd/bcm2835_sdhost.c b/hw/sd/bcm2835_sdhost.c
+index 2736aa1..46b6587 100644
+--- a/hw/sd/bcm2835_sdhost.c
++++ b/hw/sd/bcm2835_sdhost.c
+@@ -101,6 +101,40 @@ DECLARE_INSTANCE_CHECKER(SDBus, BCM2835_SDHOST_BUS,
+ 
+ #define SDDATA_FIFO_WORDS        16
+ 
++/*
++ * scribbler: the data path as the controller runs it.  QEMU's model moved data whenever the FIFO was
++ * looked at - from SDHBLC and SDHCFG writes as well as SDDATA and SDCMD - for whatever command had
++ * been sent last, and kept what the FIFO held until the device's reset.  Linux's driver writes SDHBLC
++ * and SDHCFG before each command, so a card still sending for an earlier command (an open-ended
++ * CMD18 not yet stopped) had 16 words of that stream pulled into the FIFO for the next transfer; and
++ * whatever a transfer left in the FIFO was read as the start of the next one.  Either way every
++ * transfer from then on came 16 words late - 64 bytes - reads and writes alike, and silently: Linux
++ * retries a command the card refuses without a word.  That is the shift seen on a Zero 2 W with
++ * MainsailOS (ext4's root directory misread, its superblock written 64 bytes into its block), and
++ * an open-ended CMD18 sent through Linux's MMC ioctl makes it at will.  Now:
++ *   - data moves only during a data command's transfer (xfer): from the command (SDCMD with its read
++ *     or write flag, answered by the card) until the transfer's last byte has gone through, the next
++ *     command, the FSM forced back to data mode (SDEDM bit 19) or the card's power off;
++ *   - a transfer starts with an empty FIFO: words an earlier one left are dropped (a guest error);
++ *   - powering the card off (SDVDD 0, the driver's reset) empties the FIFO and ends any transfer.
++ */
++static void bcm2835_sdhost_end_xfer(BCM2835SDHostState *s)
++{
++    s->xfer = false;
++    s->edm &= ~SDEDM_FSM_MASK;
++    s->edm |= SDEDM_FSM_DATAMODE;
++}
++
++static void bcm2835_sdhost_fifo_empty(BCM2835SDHostState *s, const char *why)
++{
++    if (s->fifo_len) {
++        qemu_log_mask(LOG_GUEST_ERROR, "bcm2835_sdhost: %d words left in the FIFO dropped (%s)\n",
++                      s->fifo_len, why);
++    }
++    s->fifo_pos = 0;
++    s->fifo_len = 0;
++}
++
+ static void bcm2835_sdhost_update_irq(BCM2835SDHostState *s)
+ {
+     uint32_t irq = s->status &
+@@ -185,7 +219,7 @@ static void bcm2835_sdhost_fifo_run(BCM2835SDHostState *s)
+ 
+     is_read = (s->cmd & SDCMD_READ_CMD) != 0;
+     is_write = (s->cmd & SDCMD_WRITE_CMD) != 0;
+-    if (s->datacnt != 0 && (is_write || sdbus_data_ready(&s->sdbus))) {
++    if (s->xfer && s->datacnt != 0 && (is_write || sdbus_data_ready(&s->sdbus))) {
+         if (is_read) {
+             n = 0;
+             while (s->datacnt && s->fifo_len < BCM2835_SDHOST_FIFO_LEN) {
+@@ -227,8 +261,7 @@ static void bcm2835_sdhost_fifo_run(BCM2835SDHostState *s)
+             }
+         }
+         if (s->datacnt == 0) {
+-            s->edm &= ~SDEDM_FSM_MASK;
+-            s->edm |= SDEDM_FSM_DATAMODE;
++            bcm2835_sdhost_end_xfer(s);
+             trace_bcm2835_sdhost_edm_change("datacnt 0", s->edm);
+         }
+         if (is_write) {
+@@ -317,7 +350,13 @@ static void bcm2835_sdhost_write(void *opaque, hwaddr offset,
+     case SDCMD:
+         s->cmd = value;
+         if (value & SDCMD_NEW_FLAG) {
++            /* a new command ends the transfer of the one before (CMD12, or the next command) */
++            s->xfer = false;
+             bcm2835_sdhost_send_command(s);
++            if ((s->cmd & (SDCMD_READ_CMD | SDCMD_WRITE_CMD)) && !(s->cmd & SDCMD_FAIL_FLAG)) {
++                bcm2835_sdhost_fifo_empty(s, "a new transfer");
++                s->xfer = true;
++            }
+             bcm2835_sdhost_fifo_run(s);
+             s->cmd &= ~SDCMD_NEW_FLAG;
+         }
+@@ -339,6 +378,11 @@ static void bcm2835_sdhost_write(void *opaque, hwaddr offset,
+             value &= ~0xf;
+         }
+         s->edm = value;
++        if (value & SDEDM_FORCE_DATA_MODE) {
++            /* the driver kicks the FSM out of a wait: the transfer is over */
++            s->edm &= ~SDEDM_FORCE_DATA_MODE;
++            bcm2835_sdhost_end_xfer(s);
++        }
+         trace_bcm2835_sdhost_edm_change("guest register write", s->edm);
+         break;
+     case SDHCFG:
+@@ -347,6 +391,12 @@ static void bcm2835_sdhost_write(void *opaque, hwaddr offset,
+         break;
+     case SDVDD:
+         s->vdd = value;
++        if (!(value & 1)) {
++            /* the card's power off: the data path starts again from nothing */
++            s->xfer = false;
++            s->datacnt = 0;
++            bcm2835_sdhost_fifo_empty(s, "power off");
++        }
+         break;
+     case SDDATA:
+         bcm2835_sdhost_fifo_push(s, value);
+@@ -376,7 +426,7 @@ static const MemoryRegionOps bcm2835_sdhost_ops = {
+ 
+ static const VMStateDescription vmstate_bcm2835_sdhost = {
+     .name = TYPE_BCM2835_SDHOST,
+-    .version_id = 1,
++    .version_id = 2,
+     .minimum_version_id = 1,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32(cmd, BCM2835SDHostState),
+@@ -392,6 +442,7 @@ static const VMStateDescription vmstate_bcm2835_sdhost = {
+         VMSTATE_INT32(fifo_len, BCM2835SDHostState),
+         VMSTATE_UINT32_ARRAY(fifo, BCM2835SDHostState, BCM2835_SDHOST_FIFO_LEN),
+         VMSTATE_UINT32(datacnt, BCM2835SDHostState),
++        VMSTATE_BOOL_V(xfer, BCM2835SDHostState, 2),
+         VMSTATE_END_OF_LIST()
+     }
+ };
+@@ -423,6 +474,7 @@ static void bcm2835_sdhost_reset(DeviceState *dev)
+     s->datacnt = 0;
+     s->fifo_pos = 0;
+     s->fifo_len = 0;
++    s->xfer = false;
+ }
+ 
+ static void bcm2835_sdhost_class_init(ObjectClass *klass, const void *data)
+diff --git a/include/hw/sd/bcm2835_sdhost.h b/include/hw/sd/bcm2835_sdhost.h
+index 8ba220d..207b046 100644
+--- a/include/hw/sd/bcm2835_sdhost.h
++++ b/include/hw/sd/bcm2835_sdhost.h
+@@ -41,6 +41,8 @@ struct BCM2835SDHostState {
+     int32_t fifo_len;
+     uint32_t fifo[BCM2835_SDHOST_FIFO_LEN];
+     uint32_t datacnt;
++    /* scribbler: a data command's transfer is under way (bcm2835_sdhost.c, the data path) */
++    bool xfer;
+ 
+     qemu_irq irq;
+ };
